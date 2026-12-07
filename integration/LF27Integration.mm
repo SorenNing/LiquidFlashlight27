@@ -71,6 +71,8 @@ using namespace LF27ABI;
 @property(nonatomic) BOOL observesPanel;
 @property(nonatomic) BOOL hostSuppressed;
 @property(nonatomic) long long lastLoggedMode;
+@property(nonatomic) CGSize lastPreferredSize;
+@property(nonatomic) BOOL lastSensorShadowVisible;
 - (void)requestExpanded:(BOOL)expanded;
 - (void)alert;
 - (void)layoutInContainer:(UIView *)container;
@@ -100,6 +102,15 @@ using namespace LF27ABI;
 @property(nonatomic) BOOL writesEnabled;
 @property(nonatomic) BOOL terminating;
 @property(nonatomic) BOOL presentationSuppressed;
+@property(nonatomic) BOOL applyingPanelWrite;
+@property(nonatomic) BOOL pendingHWFlush;
+@property(nonatomic) double pendingHWIntensity;
+@property(nonatomic) double pendingHWWidth;
+@property(nonatomic) double lastHWIntensity;
+@property(nonatomic) double lastHWWidth;
+@property(nonatomic) CFAbsoluteTime lastHWWriteTime;
+@property(nonatomic) CFAbsoluteTime lastAlertResetTime;
+@property(nonatomic) CFAbsoluteTime lastDragCaptureTime;
 @property(nonatomic) double width;
 @property(nonatomic) double savedIntensity;
 @property(nonatomic) unsigned retries;
@@ -110,6 +121,7 @@ using namespace LF27ABI;
 - (void)suppressStockIfReplaced;
 - (bool)readBrightness:(double *)value;
 - (bool)setBrightness:(double)value;
+- (void)applyHardwareIntensity:(double)intensity width:(double)width;
 - (void)dropElement:(NSString *)reason;
 - (void)captureTorchState;
 - (void)flushTorchState;
@@ -125,11 +137,26 @@ static Class gElementBase;
 static char gStateKey, gHardwareKVO, gPanelKVO;
 static void (*gOriginalSetLevel)(id, SEL, float);
 static void (*gOriginalStockLevel)(id, SEL, unsigned long long);
+static double (*gOriginalContainerDescCornerRadius)(id, SEL);
+static void (*gOriginalContainerSetIDCornerRadius)(id, SEL, double);
+static void (*gOriginalContainerSetID0CornerRadius)(id, SEL, double);
+static dispatch_queue_t gDiagQueue;
+
+// iOS 27.3 customLayout == 4 (TallRect) continuous corner radius (~72pt vs iOS 17 default 44pt).
+static constexpr double kLF27TallRectCornerRadius = 72.0;
+static NSString * const kLF27ElementID = @"com.ning.liquidflashlight27.activity";
 
 // Forward declarations for all static helpers (ISO C99/C++ strict order).
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra);
 static void LF27RecordException(NSString *stage, NSException *e);
 static id LF27MakeIdentifier(void);
+static bool LF27IsOurElementIdentity(id ident);
+static bool LF27IsOurContainerView(id view);
+static double LF27TallRectRadiusForSize(CGSize size);
+static double LF27ContainerDescCornerRadius(id self, SEL cmd);
+static void LF27ContainerSetIDCornerRadius(id self, SEL cmd, double radius);
+static void LF27ContainerSetID0CornerRadius(id self, SEL cmd, double radius);
+static void LF27SyncEnclosingContainerRadius(UIView *container, BOOL expanded);
 static LF27HookMsgFn LF27TryHookMsgLib(const char *path);
 static LF27HookMsgFn LF27FindHookMessageEx(void);
 static bool LF27HookObjCMethod(Class cls, SEL sel, IMP replacement, IMP *outOriginal);
@@ -177,8 +204,13 @@ static CFStringRef const gStateDomain = CFSTR("com.ning.liquidflashlight27.integ
 
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra) {
     @try {
+        static dispatch_once_t qOnce;
+        dispatch_once(&qOnce, ^{
+            dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+            gDiagQueue = dispatch_queue_create("com.ning.liquidflashlight27.diag", attr);
+        });
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.3";
+        d[@"version"] = @"0.1.4";
         d[@"stage"] = stage ?: @"unknown";
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
@@ -197,8 +229,14 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
             }
         }
         d[@"timestamp"] = @((long long)[[NSDate date] timeIntervalSince1970]);
-        NSData *json = [NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingPrettyPrinted error:nil];
-        if (json) [json writeToFile:@"/var/mobile/Library/Caches/lf27-state.json" atomically:YES];
+        NSDictionary *snapshot = [d copy];
+        // Never perform atomic disk I/O synchronously on SpringBoard's main animation thread.
+        dispatch_async(gDiagQueue, ^{
+            @try {
+                NSData *json = [NSJSONSerialization dataWithJSONObject:snapshot options:NSJSONWritingPrettyPrinted error:nil];
+                if (json) [json writeToFile:@"/var/mobile/Library/Caches/lf27-state.json" atomically:YES];
+            } @catch (...) {}
+        });
     } @catch (...) {}
 }
 
@@ -212,13 +250,95 @@ static void LF27RecordException(NSString *stage, NSException *e) {
 
 static id LF27MakeIdentifier(void) {
     NSString *client = @"com.apple.springboard";
-    NSString *elem = @"com.ning.liquidflashlight27.activity";
+    NSString *elem = kLF27ElementID;
     Class sysCls = NSClassFromString(@"SAElementIdentification");
     if (sysCls && method(sysCls, sel_registerName("initWithClientIdentifier:elementIdentifier:"), "@", {"@", "@"})) {
         id obj = [(id<LF27PrivateInitializers>)[sysCls alloc] initWithClientIdentifier:client elementIdentifier:elem];
         if (obj && get(obj, "elementIdentifier") && get(obj, "clientIdentifier")) return obj;
     }
     return [[LF27ElementIdentifier alloc] initWithClientIdentifier:client elementIdentifier:elem];
+}
+
+static bool LF27IsOurElementIdentity(id ident) {
+    if (!ident) return false;
+    id elemID = get(ident, "elementIdentifier");
+    return [elemID isKindOfClass:NSString.class] && [(NSString *)elemID isEqualToString:kLF27ElementID];
+}
+
+static bool LF27IsOurContainerView(id view) {
+    if (!view || !gManager || !gManager.element || !LF27ActiveRegistration()) return false;
+    id evc = get(view, "elementViewController");
+    id vp = get(evc, "elementViewProvider");
+    id elem = get(vp, "element");
+    if (elem && elem == gManager.element) return true;
+    UIView *c = gManager.state.container;
+    return c && [view isKindOfClass:UIView.class] && [c isDescendantOfView:(UIView *)view];
+}
+
+static double LF27TallRectRadiusForSize(CGSize size) {
+    if (std::isfinite(size.width) && std::isfinite(size.height) && size.width > 180.0 && size.height > 150.0)
+        return fmin(kLF27TallRectCornerRadius, fmin(size.width, size.height) * 0.45);
+    return kLF27TallRectCornerRadius;
+}
+
+static double LF27ContainerDescCornerRadius(id self, SEL cmd) {
+    double r = gOriginalContainerDescCornerRadius(self, cmd);
+    @try {
+        if (!gManager || !gManager.element || !LF27ActiveRegistration()) return r;
+        if (r <= 22.0) return r;
+        if (!LF27IsOurElementIdentity(get(self, "associatedSystemApertureElementIdentity"))) return r;
+        if (object(self, "bounds", @encode(CGRect))) {
+            CGRect b = ((CGRect(*)(id, SEL))objc_msgSend)(self, sel_registerName("bounds"));
+            if (std::isfinite(b.size.width) && std::isfinite(b.size.height) &&
+                b.size.width > 180.0 && b.size.height > 150.0) {
+                return LF27TallRectRadiusForSize(b.size);
+            }
+        }
+    } @catch (NSException *e) { LF27RecordException(@"containerDescCornerRadius", e); }
+    return r;
+}
+
+static void LF27ContainerSetIDCornerRadius(id self, SEL cmd, double radius) {
+    @try {
+        if (radius >= 30.0 && radius < 70.0 && LF27IsOurContainerView(self) &&
+            integer(gManager.element, "layoutMode") == 3) {
+            radius = kLF27TallRectCornerRadius;
+        }
+    } @catch (NSException *e) { LF27RecordException(@"setIDCornerRadius", e); }
+    gOriginalContainerSetIDCornerRadius(self, cmd, radius);
+}
+
+static void LF27ContainerSetID0CornerRadius(id self, SEL cmd, double radius) {
+    @try {
+        if (radius >= 30.0 && radius < 70.0 && LF27IsOurContainerView(self) &&
+            integer(gManager.element, "layoutMode") == 3) {
+            radius = kLF27TallRectCornerRadius;
+        }
+    } @catch (NSException *e) { LF27RecordException(@"setID0CornerRadius", e); }
+    gOriginalContainerSetID0CornerRadius(self, cmd, radius);
+}
+
+static void LF27SyncEnclosingContainerRadius(UIView *container, BOOL expanded) {
+    if (!expanded || !container) return;
+    CGRect b = container.bounds;
+    if (!std::isfinite(b.size.width) || !std::isfinite(b.size.height) || b.size.width <= 180.0 || b.size.height <= 150.0) return;
+    @try {
+        Class cvClass = NSClassFromString(@"SBSystemApertureContainerView");
+        if (!cvClass) return;
+        UIView *cur = container.superview;
+        for (int depth = 0; cur && depth < 6; ++depth, cur = cur.superview) {
+            if ([cur isKindOfClass:cvClass]) {
+                double target = LF27TallRectRadiusForSize(cur.bounds.size);
+                if (cur.layer.cornerRadius < target - 2.0) {
+                    if (object(cur, "setIDCornerRadius:", "v", {"d"}))
+                        ((void(*)(id, SEL, double))objc_msgSend)(cur, sel_registerName("setIDCornerRadius:"), target);
+                    else if (object(cur, "setID0CornerRadius:", "v", {"d"}))
+                        ((void(*)(id, SEL, double))objc_msgSend)(cur, sel_registerName("setID0CornerRadius:"), target);
+                }
+                break;
+            }
+        }
+    } @catch (NSException *e) { LF27RecordException(@"syncContainerRadius", e); }
 }
 
 static LF27HookMsgFn LF27TryHookMsgLib(const char *path) {
@@ -606,8 +726,17 @@ static bool LF27CreateElementClass(NSString **outError) {
     }
     if (self.settingLayout) return;
     @try {
-        if ([key isEqualToString:@"expanded"] && !self.panel.expanded && integer(self.element, "layoutMode") == 3)
-            [self requestExpanded:NO];
+        if ([key isEqualToString:@"expanded"]) {
+            if (!self.panel.expanded && integer(self.element, "layoutMode") == 3)
+                [self requestExpanded:NO];
+            return;
+        }
+        if ([key isEqualToString:@"preferredContentSize"]) {
+            CGSize cur = self.panel.preferredContentSize;
+            if (fabs(cur.width - self.lastPreferredSize.width) < 0.5 &&
+                fabs(cur.height - self.lastPreferredSize.height) < 0.5) return;
+            self.lastPreferredSize = cur;
+        }
         id host = get(self.element, "layoutHost");
         set(host, "preferredEdgeOutsetsDidInvalidateForLayoutSpecifier:", self.element);
         [self.container setNeedsLayout];
@@ -640,7 +769,10 @@ static bool LF27CreateElementClass(NSString **outError) {
         UIView *leading = get(self.element, "leadingView"), *trailing = get(self.element, "trailingView");
         leading.alpha = expanded ? 0 : 1; trailing.alpha = expanded ? 0 : 1;
         leading.userInteractionEnabled = !expanded; trailing.userInteractionEnabled = !expanded;
-        if (expanded) [container bringSubviewToFront:panel];
+        if (expanded) {
+            [container bringSubviewToFront:panel];
+            LF27SyncEnclosingContainerRadius(container, YES);
+        }
 
         if (mode != self.lastLoggedMode) {
             self.lastLoggedMode = mode;
@@ -651,7 +783,16 @@ static bool LF27CreateElementClass(NSString **outError) {
                 @"containerH": @(CGRectGetHeight(bounds)),
                 @"panelW": @(size.width),
                 @"panelH": @(size.height),
+                @"tallRectCornerRadius": @(kLF27TallRectCornerRadius),
             });
+        }
+
+        if (!expanded) {
+            if (self.lastSensorShadowVisible) {
+                self.lastSensorShadowVisible = NO;
+                [self.panel setSensorShadowApertureFrame:CGRectZero visible:NO];
+            }
+            return;
         }
 
         id provider = get(self.element, "viewProvider");
@@ -666,13 +807,14 @@ static bool LF27CreateElementClass(NSString **outError) {
         BOOL reverse = !object(host, region, @encode(CGRect), {"@", "@"});
         if (reverse) region = alternate;
         BOOL query = provider != nil && object(host, region, @encode(CGRect), {"@", "@"});
-        BOOL visible = expanded && query && object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"}) &&
+        BOOL visible = query && object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"}) &&
             ((bool(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderShouldMakeSensorShadowVisible:"), provider);
         CGRect obstruction = CGRectZero;
         if (visible) obstruction = ((CGRect(*)(id, SEL, id, id))objc_msgSend)(host, sel_registerName(region), reverse ? panel : provider, reverse ? provider : panel);
         if (visible && (CGRectIsNull(obstruction) || CGRectIsInfinite(obstruction) || CGRectIsEmpty(obstruction) ||
             !std::isfinite(obstruction.origin.x) || !std::isfinite(obstruction.origin.y) ||
             !std::isfinite(obstruction.size.width) || !std::isfinite(obstruction.size.height))) visible = NO;
+        self.lastSensorShadowVisible = visible;
         [self.panel setSensorShadowApertureFrame:obstruction visible:visible];
         if (!self.panel.isReady) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
         if (visible && provider && object(host, "viewProviderSensorShadowOpacityFactor:", "d", {"@"})) {
@@ -907,7 +1049,11 @@ static id LF27ApertureController(void) {
     });
 }
 
-- (void)flashlightLevelDidChange:(unsigned long long)level { (void)level; [self requestRefresh]; }
+- (void)flashlightLevelDidChange:(unsigned long long)level {
+    (void)level;
+    if (self.applyingPanelWrite) return;
+    [self requestRefresh];
+}
 - (void)flashlightAvailabilityDidChange:(bool)available {
     if (available) [self policyEnvironmentChanged]; else [self requestRefresh];
 }
@@ -916,7 +1062,10 @@ static id LF27ApertureController(void) {
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)obj change:(NSDictionary *)change context:(void *)context {
-    if (context == &gHardwareKVO) { [self requestRefresh]; return; }
+    if (context == &gHardwareKVO) {
+        if (!self.applyingPanelWrite) [self requestRefresh];
+        return;
+    }
     [super observeValueForKeyPath:key ofObject:obj change:change context:context];
 }
 
@@ -1053,33 +1202,83 @@ static id LF27ApertureController(void) {
     }
 }
 
+- (void)applyHardwareIntensity:(double)intensity width:(double)width {
+    if (!self.started || self.terminating || !self.writesEnabled || !LF27ActiveRegistration() ||
+        !self.state.panel.isReady || LF27ElementSuppressed(self.element)) return;
+    if (!self.coveragePublished || fabs(width - self.lastHWWidth) >= 0.004) {
+        if (LF27PublishBeamWidth(width, true)) self.coveragePublished = YES;
+    }
+    BOOL ok = NO;
+    self.applyingPanelWrite = YES;
+    @try {
+        ok = LF27SetTorchBrightness(intensity);
+    } @finally {
+        self.applyingPanelWrite = NO;
+    }
+    if (!ok) {
+        self.writesEnabled = NO;
+        [self dropElement:@"LF27 continuous setter unavailable"];
+        return;
+    }
+    self.lastHWIntensity = intensity;
+    self.lastHWWidth = width;
+    self.lastHWWriteTime = NSProcessInfo.processInfo.systemUptime;
+    self.width = width;
+}
+
 - (void)panelRequestedIntensity:(double)intensity width:(double)width {
     @try {
         if (!self.started || self.terminating || !std::isfinite(intensity) || !std::isfinite(width) ||
             intensity < 0 || intensity > 1 || width < 0 || width > 1) return;
-        if (intensity <= 0) { [self panelRequestedPower:NO]; return; }
+        if (intensity <= 0) {
+            self.pendingHWFlush = NO;
+            [self panelRequestedPower:NO];
+            return;
+        }
         if (!self.writesEnabled || !LF27ActiveRegistration() || !self.state.panel.isReady ||
             LF27ElementSuppressed(self.element) || !LF27ApertureController() ||
             !boolean(self.torch, "isAvailable") || boolean(self.torch, "isOverheated")) return;
-        if (!self.wasOn && NSProcessInfo.processInfo.systemUptime > self.powerOnDeadline) return;
-        [self captureTorchState];
-        id alert = self.state.alertAssertion;
-        if (object(alert, "resetAutomaticInvalidationTimer", "v"))
-            ((void(*)(id, SEL))objc_msgSend)(alert, sel_registerName("resetAutomaticInvalidationTimer"));
-        if (LF27PublishBeamWidth(width, true)) self.coveragePublished = YES;
-        if (!LF27SetTorchBrightness(intensity)) {
-            self.writesEnabled = NO;
-            [self dropElement:@"LF27 continuous setter unavailable"];
-            return;
-        }
+        CFAbsoluteTime now = NSProcessInfo.processInfo.systemUptime;
+        if (!self.wasOn && now > self.powerOnDeadline) return;
+
         self.width = width;
-        [self requestRefresh];
+        if (now - self.lastAlertResetTime >= 0.5) {
+            self.lastAlertResetTime = now;
+            id alert = self.state.alertAssertion;
+            if (object(alert, "resetAutomaticInvalidationTimer", "v"))
+                ((void(*)(id, SEL))objc_msgSend)(alert, sel_registerName("resetAutomaticInvalidationTimer"));
+        }
+        if (now - self.lastDragCaptureTime >= 0.25) {
+            self.lastDragCaptureTime = now;
+            [self captureTorchState];
+        }
+
+        // Cap hardware/IPC writes to <= ~60Hz with guaranteed trailing flush so 120Hz CA visuals stay silky smooth.
+        if (!self.coveragePublished || (now - self.lastHWWriteTime) >= 0.016) {
+            self.pendingHWFlush = NO;
+            [self applyHardwareIntensity:intensity width:width];
+        } else {
+            self.pendingHWIntensity = intensity;
+            self.pendingHWWidth = width;
+            if (!self.pendingHWFlush) {
+                self.pendingHWFlush = YES;
+                __weak LF27ActivityManager *weakSelf = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(18 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    LF27ActivityManager *s = weakSelf;
+                    if (!s || !s.pendingHWFlush) return;
+                    s.pendingHWFlush = NO;
+                    [s applyHardwareIntensity:s.pendingHWIntensity width:s.pendingHWWidth];
+                    [s captureTorchState];
+                });
+            }
+        }
     } @catch (NSException *e) { LF27RecordException(@"panelRequestedIntensity", e); }
 }
 
 - (void)panelRequestedPower:(BOOL)on {
     @try {
         if (!self.started || self.terminating) return;
+        self.pendingHWFlush = NO;
         if (!on) {
             [self captureTorchState]; [self flushTorchState]; self.powerOnDeadline = 0;
             if (LF27PublishBeamWidth(self.width, false)) self.coveragePublished = NO;
@@ -1093,7 +1292,14 @@ static id LF27ApertureController(void) {
         if (LF27PublishBeamWidth(self.width, true)) self.coveragePublished = YES;
         self.powerOnDeadline = NSProcessInfo.processInfo.systemUptime + 0.5;
         set(self.torch, "turnFlashlightOnForReason:", @"LiquidFlashlight27 native panel");
-        if (!LF27SetTorchBrightness(self.savedIntensity)) {
+        self.applyingPanelWrite = YES;
+        BOOL ok = NO;
+        @try {
+            ok = LF27SetTorchBrightness(self.savedIntensity);
+        } @finally {
+            self.applyingPanelWrite = NO;
+        }
+        if (!ok) {
             self.writesEnabled = NO;
             [self dropElement:@"LF27 power-on setter rejected"];
         }
@@ -1156,6 +1362,7 @@ static bool LF27BrightnessRead(double *value, void *context) { return [(__bridge
 
 static void LF27HardwareSetter(id self, SEL cmd, float level) {
     gOriginalSetLevel(self, cmd, level);
+    if (gManager && gManager.applyingPanelWrite) return;
     dispatch_async(dispatch_get_main_queue(), ^{ if (self == gManager.torch) [gManager requestRefresh]; });
 }
 
@@ -1166,6 +1373,7 @@ static void LF27StockLevel(id self, SEL cmd, unsigned long long level) {
         if (level > 0 && LF27ActiveRegistration() && gManager.state.panel.isReady)
             [gManager suppressStockIfReplaced];
     }
+    if (gManager && gManager.applyingPanelWrite) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         gManager.stockManager = self;
         [gManager requestRefresh];
@@ -1190,6 +1398,21 @@ static bool LF27InstallHooks(NSString **outError) {
     }
     if (method(stock, stockSEL, "v", {"Q"})) {
         LF27HookObjCMethod(stock, stockSEL, (IMP)LF27StockLevel, (IMP *)&gOriginalStockLevel);
+    }
+    // Optional iOS 27.3 TallRect (~72pt continuous corner radius) container hooks scoped strictly to our element.
+    Class descCls = NSClassFromString(@"SBSAContainerViewDescription");
+    SEL crSEL = sel_registerName("cornerRadius");
+    if (descCls && method(descCls, crSEL, "d", {})) {
+        LF27HookObjCMethod(descCls, crSEL, (IMP)LF27ContainerDescCornerRadius, (IMP *)&gOriginalContainerDescCornerRadius);
+    }
+    Class containerCls = NSClassFromString(@"SBSystemApertureContainerView");
+    SEL idCR = sel_registerName("setIDCornerRadius:");
+    SEL id0CR = sel_registerName("setID0CornerRadius:");
+    if (containerCls && method(containerCls, idCR, "v", {"d"})) {
+        LF27HookObjCMethod(containerCls, idCR, (IMP)LF27ContainerSetIDCornerRadius, (IMP *)&gOriginalContainerSetIDCornerRadius);
+    }
+    if (containerCls && method(containerCls, id0CR, "v", {"d"})) {
+        LF27HookObjCMethod(containerCls, id0CR, (IMP)LF27ContainerSetID0CornerRadius, (IMP *)&gOriginalContainerSetID0CornerRadius);
     }
     installed = gOriginalSetLevel != nullptr;
     return installed;

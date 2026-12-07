@@ -7,6 +7,7 @@
 #import "LF27Math.hpp"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <string>
 
 @interface NSObject (LF27VectorInitializerABI)
@@ -82,8 +83,7 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
 @implementation LF27NativeAnimator {
     id _vector, _behavior, _transformer;
     void (^_presentationCallback)(void);
-    NSMethodSignature *_mutateSignature, *_presentationSignature, *_animateSignature;
-    NSString *_animateSelector;
+    SEL _mutateSel, _presentationSel, _animateSel;
     BOOL _ready;
     NSError *_failureReason;
 }
@@ -181,25 +181,28 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
             if (!_behavior) { [self fail:@"Native spring factory returned nil"]; return self; }
         }
 
-        _mutateSignature = LF27Signature(_vector, @"_mutateValue:", "v", @[@"@?"]);
-        _presentationSignature = LF27Signature(_vector, @"_presentationValue", "^d", @[]);
-        _animateSelector = @"_animateUsingSpringBehavior:tracking:animations:completion:";
-        _animateSignature = LF27Signature(UIView.class, _animateSelector, "v", @[@"@", @"B", @"@?", @"@?"]);
-        if (!_animateSignature && fluidClass && [_behavior isKindOfClass:fluidClass]) {
-            _animateSelector = @"sb_animateWithSettings:interactive:animations:completion:";
-            _animateSignature = LF27Signature(UIView.class, _animateSelector, "v", @[@"@", @"B", @"@?", @"@?"]);
+        NSMethodSignature *mutateSig = LF27Signature(_vector, @"_mutateValue:", "v", @[@"@?"]);
+        NSMethodSignature *presentationSig = LF27Signature(_vector, @"_presentationValue", "^d", @[]);
+        NSString *animateSelector = @"_animateUsingSpringBehavior:tracking:animations:completion:";
+        NSMethodSignature *animateSig = LF27Signature(UIView.class, animateSelector, "v", @[@"@", @"B", @"@?", @"@?"]);
+        if (!animateSig && fluidClass && [_behavior isKindOfClass:fluidClass]) {
+            animateSelector = @"sb_animateWithSettings:interactive:animations:completion:";
+            animateSig = LF27Signature(UIView.class, animateSelector, "v", @[@"@", @"B", @"@?", @"@?"]);
         }
         NSString *factory = @"_createTransformerWithInputAnimatableProperties:presentationValueChangedCallback:";
         // Verified from iOS 27.3 ElementView (0x22a4deedc) and iOS 17 UIKitCore: returns void (also allow id).
         NSMethodSignature *txSig = LF27Signature(UIView.class, factory, "v@", @[@"@", @"@?"]);
-        if (!_mutateSignature || !_presentationSignature || !_animateSignature || !txSig) {
+        if (!mutateSig || !presentationSig || !animateSig || !txSig) {
             Method txM = class_getInstanceMethod(object_getClass(UIView.class), NSSelectorFromString(factory));
             NSString *txEnc = txM ? [NSString stringWithUTF8String:method_getTypeEncoding(txM) ?: ""] : @"missing";
             NSString *detail = [NSString stringWithFormat:@"Native animator ABI mismatch (mutate=%d pres=%d anim=%d tx=%d enc=%@)",
-                _mutateSignature != nil, _presentationSignature != nil, _animateSignature != nil, txSig != nil, txEnc];
+                mutateSig != nil, presentationSig != nil, animateSig != nil, txSig != nil, txEnc];
             [self fail:detail];
             return self;
         }
+        _mutateSel = sel_registerName("_mutateValue:");
+        _presentationSel = sel_registerName("_presentationValue");
+        _animateSel = NSSelectorFromString(animateSelector);
         _ready = YES;
         if (![self setWidth:width intensity:intensity tracking:NO animated:NO]) return self;
         double initialWidth = 0, initialIntensity = 0;
@@ -233,10 +236,8 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
     if (!_ready || !NSThread.isMainThread) return NO;
     if (!width || !intensity) return [self fail:@"Null native presentation output pointer"];
     @try {
-        NSInvocation *call = LF27Invocation(_vector, @"_presentationValue", _presentationSignature);
-        [call invoke];
-        const double *values = nullptr;
-        [call getReturnValue:&values];
+        // Direct typed objc_msgSend after init-time ABI validation: zero per-frame NSInvocation allocations.
+        const double *values = ((const double *(*)(id, SEL))objc_msgSend)(_vector, _presentationSel);
         if (!values || !std::isfinite(values[0]) || !std::isfinite(values[1]))
             return [self fail:@"Invalid native vector presentation"];
         *width = values[0];
@@ -252,27 +253,18 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
     if (!std::isfinite(width) || !std::isfinite(intensity)) return [self fail:@"Non-finite native animation target"];
     @try {
         __block BOOL mutationApplied = NO;
-        void (^mutation)(double *) = [^(double *values) {
+        void (^mutation)(double *) = ^(double *values) {
             if (!values) return;
             values[0] = width;
             values[1] = intensity;
             mutationApplied = YES;
-        } copy];
-        void (^animation)(void) = [^{
-            NSInvocation *call = LF27Invocation(self->_vector, @"_mutateValue:", self->_mutateSignature);
-            void (^mutableArgument)(double *) = mutation;
-            [call setArgument:&mutableArgument atIndex:2];
-            [call invoke];
-        } copy];
+        };
+        void (^animation)(void) = ^{
+            ((void(*)(id, SEL, void (^)(double *)))objc_msgSend)(self->_vector, self->_mutateSel, mutation);
+        };
         if (animated) {
-            NSInvocation *call = LF27Invocation(UIView.class, _animateSelector, _animateSignature);
-            id behavior = _behavior;
-            void (^completion)(BOOL) = nil;
-            [call setArgument:&behavior atIndex:2];
-            [call setArgument:&tracking atIndex:3];
-            [call setArgument:&animation atIndex:4];
-            [call setArgument:&completion atIndex:5];
-            [call invoke];
+            ((void(*)(id, SEL, id, BOOL, void (^)(void), void (^)(BOOL)))objc_msgSend)(
+                UIView.class, _animateSel, _behavior, tracking, animation, nil);
         } else {
             [UIView performWithoutAnimation:animation];
         }

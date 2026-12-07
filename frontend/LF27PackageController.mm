@@ -52,8 +52,20 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
 @implementation LF27PackageController {
     BSUICAPackageView *_view;
     NSDictionary<NSString *, CALayer *> *_layers;
+    CALayer *_sensorHidingGradient, *_indicatorLayer, *_circleLayer;
+    CALayer *_arcCropLeft, *_arcCropRight, *_tickLayer;
+    CAReplicatorLayer *_ticksringLayer;
+    CALayer *_glyphHolderLayer, *_glyphLayer, *_contentsLayer;
+    CALayer *_wideRainbowLayer, *_rainLLayer, *_rainRLayer;
+    CALayer *_spreadBeamLayer, *_straightBeamLayer;
+    CALayer *_spreadDimmerLayer, *_straightDimmerLayer;
+    CALayer *_rainLDimmerLayer, *_rainRDimmerLayer;
+    CALayer *_flashlightImageLayer, *_wideRainbowDimmerLayer, *_middleGlowDimmerLayer;
     CALayer *_portal;
-    NSString *_rootState, *_touchState, *_glyphState;
+    LF27::Settings _settings;
+    LF27::RootState _rootStateEnum;
+    BOOL _rootStatePrimed, _touchingCached, _showingMaxCached;
+    NSString *_rootState;
     BOOL _compatibleWithRuntime, _ready, _layerStateSupported, _layerSpeedIsFloat;
     NSError *_failureReason;
 }
@@ -133,17 +145,41 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
             return self;
         }
         _layers = layers.copy;
+        _sensorHidingGradient = layers[@"sensor hiding gradient"];
+        _indicatorLayer = layers[@"indicator"];
+        _circleLayer = layers[@"circle"];
+        _arcCropLeft = layers[@"arc_crop_left"];
+        _arcCropRight = layers[@"arc_crop_right"];
+        _tickLayer = layers[@"tick"];
+        _ticksringLayer = (CAReplicatorLayer *)layers[@"ticksring"];
+        _glyphHolderLayer = layers[@"glyph_holder"];
+        _glyphLayer = layers[@"glyph"];
+        _contentsLayer = layers[@"contents"];
+        _wideRainbowLayer = layers[@"wide rainbow"];
+        _rainLLayer = layers[@"rainL"];
+        _rainRLayer = layers[@"rainR"];
+        _spreadBeamLayer = layers[@"spreadBeamImage"];
+        _straightBeamLayer = layers[@"straightBeamImage"];
+        _spreadDimmerLayer = layers[@"spreadBeamDimmer"];
+        _straightDimmerLayer = layers[@"straightBeamDimmer"];
+        _rainLDimmerLayer = layers[@"rainLdimmer"];
+        _rainRDimmerLayer = layers[@"rainRdimmer"];
+        _flashlightImageLayer = layers[@"flashlightImage"];
+        _wideRainbowDimmerLayer = layers[@"widerainbowdimmer"];
+        _middleGlowDimmerLayer = layers[@"middleglowDimmer"];
         _view.userInteractionEnabled = NO;
         _ready = YES;
 
         // Prime initial states without treating no-op (already-in-state) NO returns as fatal.
         [_view setState:@"State 0" animated:NO];
         _rootState = @"State 0";
-        [self layerState:@"normal" layer:_layers[@"indicator"] animated:NO];
-        [self layerState:@"normal" layer:_layers[@"contents"] animated:NO];
-        _touchState = @"normal";
-        _glyphState = @"normal";
-        _layers[@"sensor hiding gradient"].hidden = YES;
+        _rootStateEnum = LF27::RootState::Collapsed;
+        _rootStatePrimed = YES;
+        [self layerState:@"normal" layer:_indicatorLayer animated:NO];
+        [self layerState:@"normal" layer:_contentsLayer animated:NO];
+        _touchingCached = NO;
+        _showingMaxCached = NO;
+        _sensorHidingGradient.hidden = YES;
     } @catch (NSException *e) {
         [self fail:[@"Package preparation: " stringByAppendingString:e.reason ?: e.name]];
     }
@@ -175,57 +211,64 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     LF27::Point p{width, intensity};
     LF27::Beam b = LF27::beam(p);
     LF27::Indicator d = LF27::indicator(p);
-    auto layer = [&](NSString *key) -> CALayer * { return _layers[key]; };
     auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    @try {
-        LF27::Settings settings;
+    LF27::RootState nextRoot = LF27::state(p, expanded, _settings);
+    if (!_rootStatePrimed || nextRoot != _rootStateEnum) {
         NSString *rootState = @"State 0";
-        switch (LF27::state(p, expanded, settings)) {
+        switch (nextRoot) {
             case LF27::RootState::Collapsed: break;
             case LF27::RootState::Off: rootState = @"Off"; break;
             case LF27::RootState::Narrow: rootState = @"State 1 - narrowest"; break;
             case LF27::RootState::On: rootState = @"State 1"; break;
         }
-        if (![self root:rootState animated:animated]) return NO;
-        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a).
-        layer(@"wide rainbow").affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
-        layer(@"wide rainbow").opacity = b.rainbowOpacity;
-        layer(@"wide rainbow").position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
-        layer(@"spreadBeamImage").transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
-        layer(@"straightBeamImage").opacity = b.straightOpacity;
-        layer(@"straightBeamImage").affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
-        layer(@"rainL").opacity = b.rainOpacity;
-        layer(@"rainR").opacity = b.rainOpacity;
-        layer(@"rainL").affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-        layer(@"rainR").affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-        layer(@"spreadBeamDimmer").opacity = b.beamDimmer;
-        layer(@"straightBeamDimmer").opacity = b.beamDimmer;
-        layer(@"rainLdimmer").opacity = b.rainDimmer;
-        layer(@"rainRdimmer").opacity = b.rainDimmer;
-        layer(@"flashlightImage").opacity = b.flashlightOpacity;
-        layer(@"widerainbowdimmer").opacity = b.rainbowDimmer;
-        layer(@"middleglowDimmer").opacity = b.middleDimmer;
-        layer(@"arc_crop_left").affineTransform = rotation(d.leftDegrees);
-        layer(@"arc_crop_right").affineTransform = rotation(d.rightDegrees);
-        layer(@"glyph_holder").affineTransform = rotation(d.holderDegrees);
-        layer(@"circle").bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
-        layer(@"circle").cornerRadius = d.circleSize * .5;
-        layer(@"tick").position = CGPointMake(19, d.tickY);
-        CAReplicatorLayer *ring = (CAReplicatorLayer *)layer(@"ticksring");
-        ring.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
-        ring.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
-        layer(@"glyph").position = CGPointMake(d.glyphX, d.glyphY);
-        NSString *touch = touching ? @"touching" : @"normal";
-        if (![_touchState isEqualToString:touch]) {
-            [self layerState:touch layer:layer(@"indicator") animated:YES];
-            _touchState = touch;
+        // Perform discrete CA state transitions outside setDisableActions:YES so expand/collapse animates smoothly.
+        @try {
+            if (![self root:rootState animated:animated]) return NO;
+            _rootStateEnum = nextRoot;
+            _rootStatePrimed = YES;
+        } @catch (NSException *e) {
+            return [self fail:[@"Root state write: " stringByAppendingString:e.reason ?: e.name]];
         }
-        NSString *glyph = d.showingMax ? @"showing_max" : @"normal";
-        if (![_glyphState isEqualToString:glyph]) {
-            [self layerState:glyph layer:layer(@"contents") animated:YES];
-            _glyphState = glyph;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    @try {
+        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a), zero dictionary lookups.
+        _wideRainbowLayer.affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
+        _wideRainbowLayer.opacity = b.rainbowOpacity;
+        _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
+        _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
+        _straightBeamLayer.opacity = b.straightOpacity;
+        _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
+        _rainLLayer.opacity = b.rainOpacity;
+        _rainRLayer.opacity = b.rainOpacity;
+        _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+        _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+        _spreadDimmerLayer.opacity = b.beamDimmer;
+        _straightDimmerLayer.opacity = b.beamDimmer;
+        _rainLDimmerLayer.opacity = b.rainDimmer;
+        _rainRDimmerLayer.opacity = b.rainDimmer;
+        _flashlightImageLayer.opacity = b.flashlightOpacity;
+        _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
+        _middleGlowDimmerLayer.opacity = b.middleDimmer;
+        _arcCropLeft.affineTransform = rotation(d.leftDegrees);
+        _arcCropRight.affineTransform = rotation(d.rightDegrees);
+        _glyphHolderLayer.affineTransform = rotation(d.holderDegrees);
+        _circleLayer.bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
+        _circleLayer.cornerRadius = d.circleSize * .5;
+        _tickLayer.position = CGPointMake(19, d.tickY);
+        _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
+        _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
+        _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
+        if (touching != _touchingCached) {
+            NSString *touch = touching ? @"touching" : @"normal";
+            [self layerState:touch layer:_indicatorLayer animated:YES];
+            _touchingCached = touching;
+        }
+        if ((BOOL)d.showingMax != _showingMaxCached) {
+            NSString *glyph = d.showingMax ? @"showing_max" : @"normal";
+            [self layerState:glyph layer:_contentsLayer animated:YES];
+            _showingMaxCached = d.showingMax;
         }
         return YES;
     } @catch (NSException *e) {

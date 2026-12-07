@@ -50,7 +50,7 @@
     CGPoint _touchOrigin;
     CFTimeInterval _touchTime;
     double _direction;
-    BOOL _expanded,_available,_active,_touching,_compatible,_emitting;
+    BOOL _expanded,_available,_active,_touching,_presentedTouching,_compatible,_emitting;
     NSError *_failureReason;
     CGRect _apertureFrame;BOOL _shadowVisible;
     NSTimer *_dismissTimer;
@@ -99,7 +99,8 @@
 }
 - (void)loadView {
     LF27PanelView *view=[[LF27PanelView alloc] initWithFrame:CGRectMake(0,0,LF27::preferredWidth,LF27::preferredHeight)];
-    view.backgroundColor=UIColor.blackColor;view.clipsToBounds=NO;self.view=view;
+    // Clear background so the 72pt continuous-rounded SystemAperture container defines the dark pill silhouette.
+    view.backgroundColor=UIColor.clearColor;view.clipsToBounds=NO;self.view=view;
     if(!self.isReady){view.hidden=YES;view.userInteractionEnabled=NO;return;}
     view.package=_package.packageView;[view addSubview:_package.packageView];
     _pan=[[LF27ZeroDelayPan alloc] initWithTarget:self action:@selector(pan:)];
@@ -162,12 +163,16 @@
 }
 - (void)setExpanded:(BOOL)expanded {
     if(!NSThread.isMainThread || !self.isReady)return;
-    _expanded=expanded;[self cancelInteraction];_pan.enabled=expanded;
+    _expanded=expanded;[self cancelInteraction];_pan.enabled=expanded;_presentedTouching=NO;
     [_dismissTimer invalidate];_dismissTimer=nil;
+    // Start animated CA expand/collapse first so any synchronous vector callback sees the target state already primed.
     if(![_package applyIntensity:_model.intensity width:_model.width expanded:expanded touching:NO animated:YES]) {
         [self reject:_package.failureReason.localizedDescription?:@"CA expand/collapse rejected"];return;
     }
-    [self presentModelAnimated:NO tracking:NO];
+    if(![_animator setWidth:_model.width intensity:_model.intensity tracking:NO animated:NO]){
+        [self reject:_animator.failureReason.localizedDescription?:@"Native animator sync rejected"];return;
+    }
+    [self updateAccessibility];
     [self updatePreferredSize:_model];
 }
 - (void)setSensorShadowApertureFrame:(CGRect)frame visible:(BOOL)visible {
@@ -182,12 +187,18 @@
     if(![_animator setWidth:visual.width intensity:visual.intensity tracking:tracking animated:animated]){
         [self reject:_animator.failureReason.localizedDescription?:@"Native animation rejected"];return;
     }
-    double w=0,i=0;
-    if(![_animator getPresentationWidth:&w intensity:&i] ||
-       ![_package applyIntensity:i width:w expanded:_expanded touching:_touching animated:NO]){
-        [self reject:self.failureReason.localizedDescription?:@"Native presentation rejected"];return;
+    BOOL touchingChanged=(_touching!=_presentedTouching);
+    _presentedTouching=_touching;
+    // When animated, UIViewVectorAnimatableProperty's presentation callback drives applyIntensity: at 120Hz;
+    // push synchronously only on non-animated snaps or touch-down/touch-up state transitions.
+    if(!animated || touchingChanged){
+        double w=0,i=0;
+        if(![_animator getPresentationWidth:&w intensity:&i] ||
+           ![_package applyIntensity:i width:w expanded:_expanded touching:_touching animated:NO]){
+            [self reject:self.failureReason.localizedDescription?:@"Native presentation rejected"];return;
+        }
     }
-    [self updateAccessibility];
+    if(!_active || UIAccessibilityIsVoiceOverRunning())[self updateAccessibility];
 }
 - (void)updateAccessibility {
     if(!self.isViewLoaded)return;
@@ -203,7 +214,11 @@
     if(!self.isReady)return;
     LF27::Size s=LF27::stretched(point,_settings);
     CGFloat scale=self.traitCollection.displayScale?:UIScreen.mainScreen.scale;
-    self.preferredContentSize=CGSizeMake(round(s.width*scale)/scale,round(s.height*scale)/scale);
+    CGSize next=CGSizeMake(round(s.width*scale)/scale,round(s.height*scale)/scale);
+    CGSize prev=self.preferredContentSize;
+    // Avoid firing KVO and SpringBoard SystemAperture relayouts at 120Hz when size is unchanged.
+    if(fabs(next.width-prev.width)>=0.5 || fabs(next.height-prev.height)>=0.5)
+        self.preferredContentSize=next;
 }
 - (void)emitModelWithPreviousPower:(BOOL)previous {
     if(!self.isReady||_emitting)return;
