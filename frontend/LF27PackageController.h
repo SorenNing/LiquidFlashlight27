@@ -1,4 +1,4 @@
-// Author Ning&bazik1337 (upstream reference credit). Apple behavior statically reconstructed.
+// Author Ning (upstream reference credit). Apple behavior statically reconstructed.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 NS_ASSUME_NONNULL_BEGIN

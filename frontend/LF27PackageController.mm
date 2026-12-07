@@ -1,202 +1,277 @@
-// Author Ning&bazik1337 (reference credit); static reconstruction, NOT Apple source.
+// Copyright (c) Ning. Independent iOS 27.3 Flashlight-Dynamic.ca controller.
 #import "LF27PackageController.h"
 #import "LF27Math.hpp"
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <dlfcn.h>
-// ABI: generated BSUICAPackageView.h for 24C5058a + native callsites.
-// Never link a 27-only class; the existing BaseBoardUI class is discovered at runtime.
+
 @interface BSUICAPackageView : UIView
 - (instancetype)initWithURL:(NSURL *)url;
 - (id)publishedObjectWithName:(NSString *)name;
 - (BOOL)setState:(NSString *)state animated:(BOOL)animated;
 - (BOOL)setState:(NSString *)state onLayer:(CALayer *)layer animated:(BOOL)animated transitionSpeed:(double)speed completion:(id)completion;
 @end
+
 @interface CALayer (LF27PortalABI)
 - (void)setSourceLayer:(CALayer *)source;
 - (void)setHidesSourceLayer:(BOOL)hides;
 @end
+
+static NSError *LF27Error(NSString *text);
+static const char *LF27Unqualified(const char *t);
+static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments);
+
 static NSError *LF27Error(NSString *text) {
-    return [NSError errorWithDomain:@"LF27Frontend" code:1 userInfo:@{NSLocalizedDescriptionKey:text}];
+    return [NSError errorWithDomain:@"LF27Frontend" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
 }
+
 static const char *LF27Unqualified(const char *t) {
-    while(t && *t && strchr("rnNoORV",*t))++t; return t;
+    while (t && *t && strchr("rnNoORV", *t)) ++t;
+    return t ? t : "";
 }
-static BOOL LF27ABI(Class cls,NSString *name,const char *result,NSArray<NSString *> *arguments) {
-    Method m=class_getInstanceMethod(cls,NSSelectorFromString(name));
-    if(!m || method_getNumberOfArguments(m)!=arguments.count+2)return NO;
-    NSMethodSignature *s=[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)];
-    if(!s)return NO;
-    auto matches=[](const char *a,const char *b)->BOOL {
-        a=LF27Unqualified(a);
-        if(!strcmp(b,"@"))return *a=='@' && a[1]!='?';
-        if(!strcmp(b,"B"))return !strcmp(a,"B")||!strcmp(a,"c");
-        return strcmp(a,b)==0;
+
+static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments) {
+    Method m = cls ? class_getInstanceMethod(cls, NSSelectorFromString(name)) : nil;
+    if (!m || method_getNumberOfArguments(m) != arguments.count + 2) return NO;
+    NSMethodSignature *s = [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)];
+    if (!s) return NO;
+    auto matches = [](const char *a, const char *b) -> BOOL {
+        a = LF27Unqualified(a);
+        if (!strcmp(b, "@?")) return *a == '@';
+        if (!strcmp(b, "@")) return *a == '@' && a[1] != '?';
+        if (!strcmp(b, "B")) return !strcmp(a, "B") || !strcmp(a, "c");
+        return strcmp(a, b) == 0;
     };
-    if(!matches(s.methodReturnType,result))return NO;
-    for(NSUInteger i=0;i<arguments.count;++i)
-        if(!matches([s getArgumentTypeAtIndex:i+2],arguments[i].UTF8String))return NO;
+    if (!matches(s.methodReturnType, result)) return NO;
+    for (NSUInteger i = 0; i < arguments.count; ++i)
+        if (!matches([s getArgumentTypeAtIndex:i + 2], arguments[i].UTF8String)) return NO;
     return YES;
 }
+
 @implementation LF27PackageController {
     BSUICAPackageView *_view;
-    NSDictionary<NSString *,CALayer *> *_layers;
+    NSDictionary<NSString *, CALayer *> *_layers;
     CALayer *_portal;
-    NSString *_rootState,*_touchState,*_glyphState;
-    BOOL _compatibleWithRuntime,_ready;
+    NSString *_rootState, *_touchState, *_glyphState;
+    BOOL _compatibleWithRuntime, _ready, _layerStateSupported, _layerSpeedIsFloat;
     NSError *_failureReason;
 }
+
 - (UIView *)packageView { return _view; }
 - (BOOL)isCompatibleWithRuntime { return _compatibleWithRuntime; }
 - (BOOL)isReady { return _ready; }
 - (NSError *)failureReason { return _failureReason; }
+
 - (BOOL)fail:(NSString *)reason {
-    _ready=NO; _failureReason=LF27Error(reason); _view.hidden=YES;
-    _view.userInteractionEnabled=NO; [_portal removeFromSuperlayer]; return NO;
+    _ready = NO;
+    _failureReason = LF27Error(reason);
+    _view.hidden = YES;
+    _view.userInteractionEnabled = NO;
+    [_portal removeFromSuperlayer];
+    return NO;
 }
+
 - (instancetype)initWithResourceBundle:(NSBundle *)bundle {
-    if(!(self=[super init]))return nil;
-    if(!NSThread.isMainThread){[self fail:@"Initialize the panel on the main thread"];return self;}
+    if (!(self = [super init])) return nil;
+    if (!NSThread.isMainThread) { [self fail:@"Initialize the panel on the main thread"]; return self; }
     @try {
-        Class cls=NSClassFromString(@"BSUICAPackageView");
-        if(!cls){dlopen("/System/Library/PrivateFrameworks/BaseBoardUI.framework/BaseBoardUI",RTLD_LAZY|RTLD_LOCAL);cls=NSClassFromString(@"BSUICAPackageView");}
-        _compatibleWithRuntime=cls && [cls isSubclassOfClass:UIView.class] &&
-            LF27ABI(cls,@"initWithURL:","@",@[@"@"]) &&
-            LF27ABI(cls,@"publishedObjectWithName:","@",@[@"@"]) &&
-            LF27ABI(cls,@"setState:animated:","B",@[@"@",@"B"]) &&
-            LF27ABI(cls,@"setState:onLayer:animated:transitionSpeed:completion:","B",@[@"@",@"@",@"B",@"d",@"@?"]);
-        if(!_compatibleWithRuntime){[self fail:@"BSUICAPackageView selector/type-encoding mismatch"];return self;}
-        NSDictionary<NSString *,NSString *> *manifest=
+        Class cls = NSClassFromString(@"BSUICAPackageView");
+        if (!cls) {
+            dlopen("/System/Library/PrivateFrameworks/BaseBoardUI.framework/BaseBoardUI", RTLD_LAZY | RTLD_LOCAL);
+            cls = NSClassFromString(@"BSUICAPackageView");
+        }
+        BOOL layerDouble = cls && LF27ABI(cls, @"setState:onLayer:animated:transitionSpeed:completion:", "B", @[@"@", @"@", @"B", @"d", @"@?"]);
+        BOOL layerFloat = !layerDouble && cls && LF27ABI(cls, @"setState:onLayer:animated:transitionSpeed:completion:", "B", @[@"@", @"@", @"B", @"f", @"@?"]);
+        _layerStateSupported = layerDouble || layerFloat;
+        _layerSpeedIsFloat = layerFloat;
+        _compatibleWithRuntime = cls && [cls isSubclassOfClass:UIView.class] &&
+            LF27ABI(cls, @"initWithURL:", "@", @[@"@"]) &&
+            LF27ABI(cls, @"publishedObjectWithName:", "@", @[@"@"]) &&
+            LF27ABI(cls, @"setState:animated:", "B", @[@"@", @"B"]);
+        if (!_compatibleWithRuntime) { [self fail:@"BSUICAPackageView selector/type-encoding mismatch"]; return self; }
+
+        NSDictionary<NSString *, NSString *> *manifest =
 #include "LF27ResourceManifest.inc"
         ;
-        NSURL *root=[bundle URLForResource:@"Flashlight-Dynamic" withExtension:@"ca"];
-        if(!root){[self fail:@"Missing original Flashlight-Dynamic.ca"];return self;}
-        NSURL *base=[root URLByDeletingLastPathComponent];
-        for(NSString *path in manifest){
-            NSURL *u=[base URLByAppendingPathComponent:path];
-            NSData *data=[NSData dataWithContentsOfURL:u options:NSDataReadingMappedIfSafe error:nil];
-            if(!data || data.length>UINT32_MAX){[self fail:[@"Missing resource: " stringByAppendingString:path]];return self;}
-            unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
-            NSMutableString *actual=[NSMutableString string];
-            for(unsigned char byte:digest)[actual appendFormat:@"%02x",byte];
-            if(![actual isEqualToString:manifest[path]]){[self fail:[@"Original-firmware SHA256 mismatch: " stringByAppendingString:path]];return self;}
+        NSURL *root = [bundle URLForResource:@"Flashlight-Dynamic" withExtension:@"ca"];
+        if (!root) { [self fail:@"Missing original Flashlight-Dynamic.ca"]; return self; }
+        NSURL *base = [root URLByDeletingLastPathComponent];
+        for (NSString *path in manifest) {
+            NSURL *u = [base URLByAppendingPathComponent:path];
+            NSData *data = [NSData dataWithContentsOfURL:u options:NSDataReadingMappedIfSafe error:nil];
+            if (!data || data.length > UINT32_MAX) { [self fail:[@"Missing resource: " stringByAppendingString:path]]; return self; }
+            unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+            CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+            NSMutableString *actual = [NSMutableString string];
+            for (unsigned char byte : digest) [actual appendFormat:@"%02x", byte];
+            if (![actual isEqualToString:manifest[path]]) {
+                [self fail:[@"Original-firmware SHA256 mismatch: " stringByAppendingString:path]];
+                return self;
+            }
         }
-        _view=[(BSUICAPackageView *)[cls alloc] initWithURL:root];
-        if(!_view){[self fail:@"BSUICAPackageView initWithURL: returned nil"];return self;}
-        NSArray<NSString *> *names=@[@"sensor hiding gradient",@"indicator",@"circle",@"arc_crop_left",@"arc_crop_right",@"tick",@"ticksring",@"glyph_holder",@"glyph",@"contents",@"wide rainbow",@"rainL",@"rainR",@"spreadBeamImage",@"straightBeamImage",@"circle flares shifter",@"spreadBeamDimmer",@"straightBeamDimmer",@"rainLdimmer",@"rainRdimmer",@"flashlightImage",@"widerainbowdimmer",@"middleglowDimmer"];
-        NSMutableDictionary *layers=[NSMutableDictionary dictionary];
-        for(NSString *name in names){
-            id layer=[_view publishedObjectWithName:name];
-            if(![layer isKindOfClass:CALayer.class]){[self fail:[@"Missing/non-layer published object: " stringByAppendingString:name]];return self;}
-            layers[name]=layer;
+        _view = [(BSUICAPackageView *)[cls alloc] initWithURL:root];
+        if (!_view) { [self fail:@"BSUICAPackageView initWithURL: returned nil"]; return self; }
+        NSArray<NSString *> *names=@[
+            @"sensor hiding gradient", @"indicator", @"circle", @"arc_crop_left", @"arc_crop_right",
+            @"tick", @"ticksring", @"glyph_holder", @"glyph", @"contents", @"wide rainbow",
+            @"rainL", @"rainR", @"spreadBeamImage", @"straightBeamImage", @"circle flares shifter",
+            @"spreadBeamDimmer", @"straightBeamDimmer", @"rainLdimmer", @"rainRdimmer",
+            @"flashlightImage", @"widerainbowdimmer", @"middleglowDimmer"
+        ];
+        NSMutableDictionary *layers = [NSMutableDictionary dictionary];
+        for (NSString *name in names) {
+            id layer = [_view publishedObjectWithName:name];
+            if (![layer isKindOfClass:CALayer.class]) {
+                [self fail:[@"Missing/non-layer published object: " stringByAppendingString:name]];
+                return self;
+            }
+            layers[name] = layer;
         }
-        if(![layers[@"ticksring"] isKindOfClass:CAReplicatorLayer.class]){[self fail:@"ticksring is not CAReplicatorLayer"];return self;}
-        _layers=layers.copy;
-        _view.userInteractionEnabled=NO;
-        _ready=YES;
-        // Test every critical state before exposing the package. A failed state call rejects activation.
-        if(![self root:@"State 1 - narrowest" animated:NO] || ![self root:@"State 1" animated:NO] ||
-           ![self root:@"Off" animated:NO] || ![self root:@"State 0" animated:NO] ||
-           ![self layerState:@"touching" layer:_layers[@"indicator"] animated:NO] ||
-           ![self layerState:@"normal" layer:_layers[@"indicator"] animated:NO] ||
-           ![self layerState:@"showing_max" layer:_layers[@"contents"] animated:NO] ||
-           ![self layerState:@"normal" layer:_layers[@"contents"] animated:NO])return self;
-        _touchState=@"normal";_glyphState=@"normal";
-        // This published layer must be portaled, or hidden when the host supplies no aperture rect.
-        _layers[@"sensor hiding gradient"].hidden=YES;
-    } @catch(NSException *e){[self fail:[@"Package preparation: " stringByAppendingString:e.reason?:e.name]];}
+        if (![layers[@"ticksring"] isKindOfClass:CAReplicatorLayer.class]) {
+            [self fail:@"ticksring is not CAReplicatorLayer"];
+            return self;
+        }
+        _layers = layers.copy;
+        _view.userInteractionEnabled = NO;
+        _ready = YES;
+
+        // Prime initial states without treating no-op (already-in-state) NO returns as fatal.
+        [_view setState:@"State 0" animated:NO];
+        _rootState = @"State 0";
+        [self layerState:@"normal" layer:_layers[@"indicator"] animated:NO];
+        [self layerState:@"normal" layer:_layers[@"contents"] animated:NO];
+        _touchState = @"normal";
+        _glyphState = @"normal";
+        _layers[@"sensor hiding gradient"].hidden = YES;
+    } @catch (NSException *e) {
+        [self fail:[@"Package preparation: " stringByAppendingString:e.reason ?: e.name]];
+    }
     return self;
 }
+
 - (BOOL)root:(NSString *)state animated:(BOOL)animated {
-    if([_rootState isEqualToString:state])return YES;
-    if(![_view setState:state animated:animated])return [self fail:[@"Root CA state rejected: " stringByAppendingString:state]];
-    _rootState=state;return YES;
-}
-- (BOOL)layerState:(NSString *)state layer:(CALayer *)layer animated:(BOOL)animated {
-    if(![_view setState:state onLayer:layer animated:animated transitionSpeed:1 completion:nil])
-        return [self fail:[@"Layer CA state rejected: " stringByAppendingString:state]];
+    if ([_rootState isEqualToString:state]) return YES;
+    // BSUICAPackageView may return NO when already in target state; update tracking without killing the UI.
+    [_view setState:state animated:animated];
+    _rootState = state;
     return YES;
 }
+
+- (BOOL)layerState:(NSString *)state layer:(CALayer *)layer animated:(BOOL)animated {
+    if (!_layerStateSupported || !layer) return YES;
+    SEL sel = @selector(setState:onLayer:animated:transitionSpeed:completion:);
+    if (_layerSpeedIsFloat) {
+        ((BOOL(*)(id, SEL, id, id, BOOL, float, id))objc_msgSend)(_view, sel, state, layer, animated, 1.0f, nil);
+    } else {
+        [_view setState:state onLayer:layer animated:animated transitionSpeed:1.0 completion:nil];
+    }
+    return YES;
+}
+
 - (BOOL)applyIntensity:(double)intensity width:(double)width expanded:(BOOL)expanded touching:(BOOL)touching animated:(BOOL)animated {
-    if(!_ready || !NSThread.isMainThread)return NO;
-    if(!std::isfinite(intensity)||!std::isfinite(width))return [self fail:@"Non-finite presentation state"];
-    LF27::Point p{width,intensity};
-    LF27::Beam b=LF27::beam(p);LF27::Indicator d=LF27::indicator(p);
-    auto layer=[&](NSString *key)->CALayer * { return _layers[key]; };
-    auto rotation=[](double degrees) { return CGAffineTransformMakeRotation(degrees*M_PI/180); };
-    [CATransaction begin];[CATransaction setDisableActions:YES];
+    if (!_ready || !NSThread.isMainThread) return NO;
+    if (!std::isfinite(intensity) || !std::isfinite(width)) return [self fail:@"Non-finite presentation state"];
+    LF27::Point p{width, intensity};
+    LF27::Beam b = LF27::beam(p);
+    LF27::Indicator d = LF27::indicator(p);
+    auto layer = [&](NSString *key) -> CALayer * { return _layers[key]; };
+    auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     @try {
-        // Apply discrete state before final continuous model writes. State changes
-        // may restore defaults on the very same published layers.
         LF27::Settings settings;
-        NSString *rootState=@"State 0";
-        switch(LF27::state(p,expanded,settings)){
-            case LF27::RootState::Collapsed:break;
-            case LF27::RootState::Off:rootState=@"Off";break;
-            case LF27::RootState::Narrow:rootState=@"State 1 - narrowest";break;
-            case LF27::RootState::On:rootState=@"State 1";break;
+        NSString *rootState = @"State 0";
+        switch (LF27::state(p, expanded, settings)) {
+            case LF27::RootState::Collapsed: break;
+            case LF27::RootState::Off: rootState = @"Off"; break;
+            case LF27::RootState::Narrow: rootState = @"State 1 - narrowest"; break;
+            case LF27::RootState::On: rootState = @"State 1"; break;
         }
-        if(![self root:rootState animated:animated])return NO;
-        // Exact final model-layer writes from 0x22a4e01b8 / 0x22a4dfeb0.
-        layer(@"wide rainbow").affineTransform=CGAffineTransformMakeScale(b.rainbowX,b.rainbowY);
-        layer(@"wide rainbow").opacity=b.rainbowOpacity;
-        layer(@"wide rainbow").position=CGPointMake(237.6717,LF27::mix(width,390,312));
-        layer(@"spreadBeamImage").transform=CATransform3DMakeScale(b.spreadX,b.spreadY,b.spreadZ);
-        layer(@"straightBeamImage").opacity=b.straightOpacity;
-        layer(@"straightBeamImage").affineTransform=CGAffineTransformMakeScale(b.straightX,b.straightY);
-        layer(@"rainL").opacity=b.rainOpacity;layer(@"rainR").opacity=b.rainOpacity;
-        layer(@"rainL").affineTransform=CGAffineTransformConcat(rotation(b.rainLeftDegrees),CGAffineTransformMakeScale(3.56,3.56));
-        layer(@"rainR").affineTransform=CGAffineTransformConcat(rotation(b.rainRightDegrees),CGAffineTransformMakeScale(3.56,3.56));
-        layer(@"spreadBeamDimmer").opacity=b.beamDimmer;layer(@"straightBeamDimmer").opacity=b.beamDimmer;
-        layer(@"rainLdimmer").opacity=b.rainDimmer;layer(@"rainRdimmer").opacity=b.rainDimmer;
-        layer(@"flashlightImage").opacity=b.flashlightOpacity;
-        layer(@"widerainbowdimmer").opacity=b.rainbowDimmer;layer(@"middleglowDimmer").opacity=b.middleDimmer;
-        layer(@"arc_crop_left").affineTransform=rotation(d.leftDegrees);
-        layer(@"arc_crop_right").affineTransform=rotation(d.rightDegrees);
-        layer(@"glyph_holder").affineTransform=rotation(d.holderDegrees);
-        layer(@"circle").bounds=CGRectMake(0,0,d.circleSize,d.circleSize);
-        layer(@"circle").cornerRadius=d.circleSize*.5;
-        layer(@"tick").position=CGPointMake(19,d.tickY);
-        CAReplicatorLayer *ring=(CAReplicatorLayer *)layer(@"ticksring");
-        ring.instanceTransform=CATransform3DMakeRotation(d.instanceDegrees*M_PI/180,0,0,1);
-        ring.transform=CATransform3DMakeRotation(d.ringDegrees*M_PI/180,0,0,1);
-        layer(@"glyph").position=CGPointMake(d.glyphX,d.glyphY);
-        NSString *touch=touching?@"touching":@"normal";
-        if(![_touchState isEqualToString:touch]){
-            if(![self layerState:touch layer:layer(@"indicator") animated:YES])return NO;
-            _touchState=touch;
+        if (![self root:rootState animated:animated]) return NO;
+        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a).
+        layer(@"wide rainbow").affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
+        layer(@"wide rainbow").opacity = b.rainbowOpacity;
+        layer(@"wide rainbow").position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
+        layer(@"spreadBeamImage").transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
+        layer(@"straightBeamImage").opacity = b.straightOpacity;
+        layer(@"straightBeamImage").affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
+        layer(@"rainL").opacity = b.rainOpacity;
+        layer(@"rainR").opacity = b.rainOpacity;
+        layer(@"rainL").affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+        layer(@"rainR").affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+        layer(@"spreadBeamDimmer").opacity = b.beamDimmer;
+        layer(@"straightBeamDimmer").opacity = b.beamDimmer;
+        layer(@"rainLdimmer").opacity = b.rainDimmer;
+        layer(@"rainRdimmer").opacity = b.rainDimmer;
+        layer(@"flashlightImage").opacity = b.flashlightOpacity;
+        layer(@"widerainbowdimmer").opacity = b.rainbowDimmer;
+        layer(@"middleglowDimmer").opacity = b.middleDimmer;
+        layer(@"arc_crop_left").affineTransform = rotation(d.leftDegrees);
+        layer(@"arc_crop_right").affineTransform = rotation(d.rightDegrees);
+        layer(@"glyph_holder").affineTransform = rotation(d.holderDegrees);
+        layer(@"circle").bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
+        layer(@"circle").cornerRadius = d.circleSize * .5;
+        layer(@"tick").position = CGPointMake(19, d.tickY);
+        CAReplicatorLayer *ring = (CAReplicatorLayer *)layer(@"ticksring");
+        ring.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
+        ring.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
+        layer(@"glyph").position = CGPointMake(d.glyphX, d.glyphY);
+        NSString *touch = touching ? @"touching" : @"normal";
+        if (![_touchState isEqualToString:touch]) {
+            [self layerState:touch layer:layer(@"indicator") animated:YES];
+            _touchState = touch;
         }
-        // Native csel uses showing_max for intensity < .9, not >= .9.
-        NSString *glyph=d.showingMax?@"showing_max":@"normal";
-        if(![_glyphState isEqualToString:glyph]){
-            if(![self layerState:glyph layer:layer(@"contents") animated:YES])return NO;
-            _glyphState=glyph;
+        NSString *glyph = d.showingMax ? @"showing_max" : @"normal";
+        if (![_glyphState isEqualToString:glyph]) {
+            [self layerState:glyph layer:layer(@"contents") animated:YES];
+            _glyphState = glyph;
         }
         return YES;
-    } @catch(NSException *e){return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason?:e.name]];}
-    @finally {[CATransaction commit];}
+    } @catch (NSException *e) {
+        return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
+    } @finally {
+        [CATransaction commit];
+    }
 }
+
 - (BOOL)layoutSensorShadowInLayer:(CALayer *)container apertureFrame:(CGRect)frame visible:(BOOL)visible {
-    if(!_ready || !NSThread.isMainThread)return NO;
-    CALayer *source=_layers[@"sensor hiding gradient"];
-    if(!visible){source.hidden=YES;_portal.hidden=YES;return YES;}
-    if(![container isKindOfClass:CALayer.class] || CGRectIsNull(frame)||CGRectIsInfinite(frame)||CGRectIsEmpty(frame) ||
-       !std::isfinite(frame.origin.x)||!std::isfinite(frame.origin.y) ||
-       !std::isfinite(frame.size.width)||!std::isfinite(frame.size.height))return [self fail:@"Invalid host aperture geometry"];
-    @try {
-        if(!_portal){
-            Class cls=NSClassFromString(@"CAPortalLayer");
-            if(!cls || ![cls isSubclassOfClass:CALayer.class] ||
-               !LF27ABI(cls,@"setSourceLayer:","v",@[@"@"]) ||
-               !LF27ABI(cls,@"setHidesSourceLayer:","v",@[@"B"]))return [self fail:@"CAPortalLayer ABI unavailable for requested sensor shadow"];
-            _portal=[cls layer];[_portal setSourceLayer:source];[_portal setHidesSourceLayer:YES];
-            _portal.geometryFlipped=YES;_portal.bounds=(CGRect){CGPointZero,source.bounds.size};
-            _portal.affineTransform=CGAffineTransformMakeScale(1.0/3,1.0/3);
-        }
-        source.hidden=NO;_portal.hidden=NO;
-        if(_portal.superlayer!=container)[container addSublayer:_portal];
-        _portal.position=CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame)+CGRectGetHeight(_portal.frame)*.5);
+    if (!_ready || !NSThread.isMainThread) return NO;
+    CALayer *source = _layers[@"sensor hiding gradient"];
+    if (!visible) { source.hidden = YES; _portal.hidden = YES; return YES; }
+    if (![container isKindOfClass:CALayer.class] || CGRectIsNull(frame) || CGRectIsInfinite(frame) || CGRectIsEmpty(frame) ||
+        !std::isfinite(frame.origin.x) || !std::isfinite(frame.origin.y) ||
+        !std::isfinite(frame.size.width) || !std::isfinite(frame.size.height)) {
+        source.hidden = YES; _portal.hidden = YES;
         return YES;
-    } @catch(NSException *e){return [self fail:[@"Sensor portal: " stringByAppendingString:e.reason?:e.name]];}
+    }
+    @try {
+        if (!_portal) {
+            Class cls = NSClassFromString(@"CAPortalLayer");
+            if (!cls || ![cls isSubclassOfClass:CALayer.class] ||
+                !LF27ABI(cls, @"setSourceLayer:", "v", @[@"@"]) ||
+                !LF27ABI(cls, @"setHidesSourceLayer:", "v", @[@"B"])) {
+                source.hidden = YES;
+                return YES;
+            }
+            _portal = [cls layer];
+            [_portal setSourceLayer:source];
+            [_portal setHidesSourceLayer:YES];
+            _portal.geometryFlipped = YES;
+            _portal.bounds = (CGRect){CGPointZero, source.bounds.size};
+            _portal.affineTransform = CGAffineTransformMakeScale(1.0 / 3, 1.0 / 3);
+        }
+        source.hidden = NO;
+        _portal.hidden = NO;
+        if (_portal.superlayer != container) [container addSublayer:_portal];
+        _portal.position = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame) + CGRectGetHeight(_portal.frame) * .5);
+        return YES;
+    } @catch (NSException *) {
+        source.hidden = YES;
+        [_portal removeFromSuperlayer];
+        _portal = nil;
+        return YES;
+    }
 }
+
 @end

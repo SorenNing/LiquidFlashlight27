@@ -2,7 +2,7 @@
 
 ## Scope and provenance
 
-Only `frontend/` is changed by this handoff. The rendering uses the original 24C5058a `Flashlight-Dynamic.ca` through `BSUICAPackageView`; no custom drawing, substitute window, or portable spring is used. Native 27.3 beam/indicator formulas, 23 published-layer names, root/touch/max states, layout constants, normalized 2D pan, sign selection, tap test, release projection, rubber band and settings defaults are statically recovered. Core origin: Apple 24C5058a static reconstruction, **NOT Apple source code**. Reference credit retained: **Author Ning&bazik1337**.
+Only `frontend/` is changed by this handoff. The rendering uses the original 24C5058a `Flashlight-Dynamic.ca` through `BSUICAPackageView`; no custom drawing, substitute window, or portable spring is used. Native 27.3 beam/indicator formulas, 23 published-layer names, root/touch/max states, layout constants, normalized 2D pan, sign selection, tap test, release projection, rubber band and settings defaults are statically recovered. Core origin: Apple 24C5058a static reconstruction, **NOT Apple source code**. Reference credit retained: **Author Ning**.
 
 ## Animation and failure contract (current source)
 

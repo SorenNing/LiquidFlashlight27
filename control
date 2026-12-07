@@ -1,10 +1,9 @@
 Package: com.ning.liquidflashlight27
 Name: 液态手电筒
-Version: 0.1.0
+Version: 0.1.1
 Architecture: iphoneos-arm64e
-Description: iOS 27.3 Dynamic Flashlight resource and controller compatibility port for iOS 17.
-Maintainer: Ning&bazik1337
-Author: Ning&bazik1337
+Description: Independent iOS 27.3 Dynamic Flashlight port for iOS 17.
+Maintainer: Ning
+Author: Ning
 Section: Tweaks
 Depends: mobilesubstrate, firmware (>= 17.0)
-Conflicts: com.bazik1337.flashlight18

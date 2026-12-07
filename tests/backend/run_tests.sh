@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ning&bazik1337. Host-only executable; never links/loads an iOS library.
+# Ning. Host-only executable; never links/loads an iOS library.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)

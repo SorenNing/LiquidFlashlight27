@@ -1,4 +1,4 @@
-# Ning&bazik1337 — backend integration / evidence
+# Ning — backend integration / evidence
 
 ## Parent contract
 
@@ -21,7 +21,7 @@
 
 ## Retained evidence
 
-Existing read-only audit root: `/var/minis/workspace/flashlight18-106-audit/` (user's `/workspace/...` maps here).
+Existing read-only audit root: `/var/minis/workspace/local-isp-analysis` (user's `/workspace/...` maps here).
 
 - `media-analysis/conclusion.md`, `arithmetic_model.py`, `disassembly-arm64e.txt`, `decode.py`: exact H16/H13 symbols, ABI, bit32/low32 protocol, binary32 width, packed brightness bytes, masks 0x10/0x145/0xaa, zero-group individual(...,0), w0==0 success. Media sample SHA256: `2763a752564e3dff5754e1d7fe6d375364052899867db03687fb2074cb197e36`.
 - Relevant unslid arm64e VAs: 0x4500..0x4504 both-symbol gate; 0x4590..0x45ac hook; 0x488c source hook; 0x4948..0x4958 width decode; 0x4974..0x4c74 arithmetic/calls. This implementation intentionally improves failed-segment recovery and does NOT reproduce unsafe cached-this notify replay.

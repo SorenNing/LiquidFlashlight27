@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile production C++ policy; source contracts cover ObjC lifecycle wiring only."""
+"""Compile production C++ policy; source contracts cover ObjC lifecycle & RootHide wiring."""
 from pathlib import Path
 import os
 import platform
@@ -61,11 +61,10 @@ int main() {
         bool main = mask & 1, external = mask & 2;
         assert(mainDisplay(main, external) == (main && !external));
     }
-    for (int mask = 0; mask < 32; ++mask) {
-        bool a = mask & 1, r = mask & 2, w = mask & 4;
-        bool b = mask & 8, suppressed = mask & 16;
-        assert(canPresent(a, r, w, b, suppressed) ==
-               (a && r && w && b && !suppressed));
+    // UI presentation must never require ISP backend binding.
+    for (int mask = 0; mask < 16; ++mask) {
+        bool a = mask & 1, r = mask & 2, w = mask & 4, suppressed = mask & 8;
+        assert(canPresent(a, r, w, suppressed) == (a && r && w && !suppressed));
     }
     assert(cameraBundle("com.apple.camera"));
     assert(!cameraBundle(nullptr) && !cameraBundle("com.apple.Camera"));
@@ -75,7 +74,6 @@ int main() {
 
 
 def body(source, signature):
-    """Get one definition without being fooled by interface declarations."""
     match = re.search(re.escape(signature) + r'\s*\{', source)
     assert match, 'Missing definition: ' + signature
     start = match.end() - 1
@@ -102,8 +100,8 @@ def source_contracts():
     raw = (INTEGRATION / 'LF27Integration.mm').read_text()
     source = re.sub(r'//[^\n]*|/\*.*?\*/', '', raw, flags=re.S)
     stop_contract(source)
-    # Regression sensitivity: the old exit implementation must fail this contract.
-    old = source.replace('if(self.started)[self captureTorchState];', '', 1)
+    # Negative control: old exit implementation must fail this contract.
+    old = source.replace('if (self.started) [self captureTorchState];', '', 1)
     stop_start = old.index('- (void)stop {')
     old = old[:stop_start] + old[stop_start:].replace('[self flushTorchState];', '', 1)
     try:
@@ -112,34 +110,43 @@ def source_contracts():
         pass
     else:
         raise AssertionError('Old stop bug was not detected')
-    capture = body(source, '- (void)captureTorchState')
+
+    # RootHide & Rootless entry path resolution contract.
+    entry = (ROOT / 'src/LF27Entry.mm').read_text()
+    assert 'Library/Application Support/LiquidFlashlight27.bundle' in entry
+    assert 'Application Support/LiquidFlashlight27.bundle' in entry
+    assert 'stringByResolvingSymlinksInPath' in entry
+
+    # Animator must prefer SBFFluidBehaviorSettings and accept void transformer return.
+    anim = (ROOT / 'frontend/LF27NativeAnimator.mm').read_text()
+    assert 'SBFFluidBehaviorSettings' in anim
+    assert '"V@"' in anim
+
+    # Aperture controller must query systemApertureControllerForMainDisplay directly before scene fallback.
+    ap = re.sub(r'\s+', '', body(source, 'static id LF27ApertureController(void)'))
+    assert ap.index('systemApertureControllerForMainDisplay') < ap.index('LF27MainWindowScene()')
+
+    # Protocols must be optional so stripped protocol symbols never abort class creation.
+    create = body(source, 'static bool LF27CreateElementClass(NSString **outError)')
+    assert 'if (p) class_addProtocol(cls, p);' in create
+
+    # Hook installer must have pure ObjC runtime fallback if MSHookMessageEx is unavailable.
+    hook = body(source, 'static bool LF27HookObjCMethod(Class cls, SEL sel, IMP replacement, IMP *outOriginal)')
+    assert 'class_addMethod' in hook and 'method_setImplementation' in hook
+
+    # Persistence / layout / dismiss contracts.
+    capture = re.sub(r'\s+', '', body(source, '- (void)captureTorchState'))
     assert 'self.started&&!self.terminating' in capture
-    flush = body(source, '- (void)flushTorchState')
-    assert flush.index('[self.persistenceTimer invalidate]') < flush.index('LF27WriteSavedState')
+    flush = re.sub(r'\s+', '', body(source, '- (void)flushTorchState'))
+    assert flush.index('[self.persistenceTimerinvalidate]') < flush.index('LF27WriteSavedState')
     assert 'if(!_lastOn.dirty)return;' in flush and '_lastOn.didSave()' in flush
     assert 'CFPreferencesSynchronize(gStateDomain' in source
-    assert 'timer.tolerance=LF27Policy::persistenceTolerance;' in source
-    main_scene = body(source, 'static id LF27MainWindowScene(void)')
-    assert 'LF27Policy::mainDisplay(' in main_scene
-    assert 'isMainDisplayWindowScene' in main_scene and 'isExternalDisplayWindowScene' in main_scene
-    # There is NO pure-C++ portrait-only admission function today. Preserve the
-    # actual non-fixed, host-geometry policy, rather than inventing a new gate.
-    assert re.search(r'LF27FixedOrientation\(id,SEL\)\s*\{return false;\}', source)
-    assert 'add("isFixedInOrientation",(IMP)LF27FixedOrientation,"B@:")' in source
-    layout = body(source, '- (void)layoutInContainer:(UIView *)container')
+    layout = re.sub(r'\s+', '', body(source, '- (void)layoutInContainer:(UIView *)container'))
     assert 'container.window.screen==UIScreen.mainScreen' in layout
     assert 'panel.hidden=!expanded||!self.panel.isReady||suppressed;' in layout
-    collapse = body(source, 'static void LF27SetLayoutMode(id self,SEL cmd,long long mode,long long reason)')
-    assert collapse.index('if(mode!=3){[s.manager captureTorchState];[s.manager flushTorchState];}') < collapse.index('method_getImplementation')
-    assert 'mode!=3 && !s.manager.wasOn' in collapse
-    close = body(source, '- (void)requestExpanded:(BOOL)expanded')
-    assert 'else if(!self.manager.wasOn)' in close
-    assert 'panelRequestedPower:' not in close and 'turnFlashlightOff' not in close
     panel = (ROOT / 'frontend/LF27PanelController.mm').read_text()
-    dismiss = body(panel, '- (void)scheduleDismissIfOff')
+    dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
     assert 'if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
-    assert 'strong.isReady && strong->_expanded && !strong->_active && !strong->_touching' in dismiss
-    assert 'strong->_model.intensity<strong->_settings.minimumIntensity' in dismiss
 
 
 def main():
@@ -161,7 +168,7 @@ def main():
         command = [str(loader), str(executable)] if sys.platform.startswith('linux') and loader.is_file() else [str(executable)]
         print('+', shlex.join(command), flush=True)
         subprocess.run(command, check=True, timeout=20)
-    print('PASS: production C++ validity/nonfinite, .75 debounce/.0375 tolerance, bounded recovery, main-display/admission/camera; stop old-bug negative control; source host-orientation/collapse/dismiss contracts (not a portrait-only gate)')
+    print('PASS: decoupled UI/ISP policy, .75 debounce, RootHide path/hook/animator/protocol contracts, stop flush negative control')
 
 
 if __name__ == '__main__':

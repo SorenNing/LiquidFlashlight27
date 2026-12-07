@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Pure state machine: no notify, ObjC, loader, or hardware dependencies. */
+/* Ning. Pure state machine: no notify, ObjC, loader, or hardware dependencies. */
 #include "LF27BackendCore.h"
 #include <string.h>
 void LF27CoreInit(LF27BackendCore *c, LF27IndividualFn i, LF27SegmentFn s) {

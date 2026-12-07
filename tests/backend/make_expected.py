@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent Python IEEE-binary32 fixture; no target binaries/devices loaded.
-Ning&bazik1337. Avoid using the implementation's C arithmetic to derive expected P.
+Ning. Avoid using the implementation's C arithmetic to derive expected P.
 """
 import struct
 import sys

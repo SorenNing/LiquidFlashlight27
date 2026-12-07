@@ -1,4 +1,4 @@
-// Author Ning&bazik1337 (reference credit); see NOTES.md for reconstruction provenance.
+// Author Ning (reference credit); see NOTES.md for reconstruction provenance.
 #import <UIKit/UIKit.h>
 NS_ASSUME_NONNULL_BEGIN
 @protocol LF27PanelControllerDelegate <NSObject>

@@ -71,11 +71,11 @@ def build(arch,sdk):
  for f in sorted(RESOURCE.rglob('*')):
   if not f.is_file():continue
   dst=bundle/f.relative_to(RESOURCE);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dst)
- (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.0'}))
+ version=next(x.split(': ',1)[1] for x in (P/'control').read_text().splitlines() if x.startswith('Version:'))
+ (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':version}))
  docs=root/'usr/share/doc'/PKG;docs.mkdir(parents=True)
  for name in ['README.md','NOTICE.md','firmware-manifest.json']:shutil.copyfile(P/name,docs/name)
  dist=P/'dist';dist.mkdir(exist_ok=True)
- version=next(x.split(': ',1)[1] for x in (P/'control').read_text().splitlines() if x.startswith('Version:'))
  deb=dist/(PKG+'_'+version+'_iphoneos-'+arch+'.deb')
  return pack(stage,deb,arch)
 if __name__=='__main__':

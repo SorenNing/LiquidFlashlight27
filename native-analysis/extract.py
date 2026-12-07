@@ -3,7 +3,7 @@ import struct,json,re,hashlib,subprocess
 from capstone import Cs,CS_ARCH_ARM64,CS_MODE_ARM
 OUT=Path('/var/minis/workspace/LiquidFlashlight27/native-analysis');OUT.mkdir(parents=True,exist_ok=True)
 ns={'__file__':str(OUT/'cache_reader.py')}
-source=Path('/var/minis/workspace/flashlight18-106-audit/read_native.py').read_text().split("s=subprocess.check_output")[0]
+source=Path('/var/minis/workspace/local-isp-analysis).read_text().split("s=subprocess.check_output")[0]
 exec(compile(source,'cache_reader_readonly','exec'),ns)
 rd,ptr,cs=ns['rd'],ns['ptr'],ns['cs'];FW=ns['FW']
 md=Cs(CS_ARCH_ARM64,CS_MODE_ARM);md.detail=True
@@ -32,7 +32,7 @@ for l in subprocess.check_output(['llvm-nm','-nm',str(FW)],text=True).splitlines
  try:
   a=int(l.split()[0],16);label=l.split(' ',2)[-1];symbols[a]=label
  except (ValueError,IndexError):pass
-metadata=json.loads(Path('/var/minis/workspace/flashlight18-106-audit/native27-flashlight-metadata.json').read_text())
+metadata=json.loads(Path('/var/minis/workspace/local-isp-analysis).read_text())
 for c in metadata['classes']:
  for m in c.get('methods',[]):symbols[m['addr']]=c.get('name','?')+' '+m['name']
 def string_label(a):

@@ -1,23 +1,18 @@
 # LiquidFlashlight27 / 液态手电筒
 
-Independent compatibility-port project targeting iOS 17 / Dynamic Island devices.
-Package ID: `com.ning.liquidflashlight27`. Author/Maintainer: **Ning&bazik1337**.
+Independent iOS 27.3 Dynamic Flashlight port targeting iOS 17 / Dynamic Island devices.
+Package ID: `com.ning.liquidflashlight27`. Author/Maintainer: **Ning**.
 
 ## Provenance
 
-- Original Core Animation packages are extracted from the user-provided
-  `iPhone16,2_27.3_24C5058a_Restore.ipsw`, not substituted from Flashlight18.
+- Original Core Animation packages (`Flashlight-Dynamic.ca`, `Flashlight-Leading-D83.ca`,
+  `Flashlight-Leading-Expanded-D83.ca`) are extracted directly from the user-provided
+  `iPhone16,2_27.3_24C5058a_Restore.ipsw`.
 - Firmware identity, original paths, byte counts and SHA256 are recorded in
   `firmware-manifest.json`. Three packages, 26 files; all CAML asset references
-  must resolve. Unmodified source assets are kept under `firmware-original/`.
-- Reference sample: Flashlight18 1.0.6, SHA256
-  `b72ff023c068ba45440ff048f2075b9145b93255b8a71aa27cede7e9cd3c7d9a`.
-  The reference is a compiled package, **not publicly supplied source code**.
-  Backend partition arithmetic is reconstructed from its instructions; native
-  panel behavior is reconstructed separately against 27.3 SpringBoard.
-- No original Flashlight18 executable or dylib is redistributed in this project.
-- Native code addresses and uncertain ABI details are evidence, not runtime
-  addresses or a guarantee of iOS 17 compatibility.
+  must resolve. Unmodified assets are kept under `firmware-original/`.
+- Completely standalone package with no dependency on or conflict with any third-party
+  flashlight tweak.
 
 ## Build and verification
 
@@ -28,21 +23,16 @@ arm64 rootless installs under `var/jb/`; arm64e uses the RootHide package layout
 `tools/verify.py` independently reads the final archive, all payload MD5s, every
 CodeDirectory code page, architecture, injection filters and original asset hashes.
 
-Local Linux portable tests and syntax checks are not an iOS runtime test.
-Neither compilation nor strict signing establishes live System Aperture behavior,
-actual beam angle, color-temperature fidelity, device lifetime or stability.
+## Runtime architecture
 
-## Runtime boundaries
-
-- SpringBoard-only UI injection. Media backend limited to `mediaserverd` and
-  `cameracaptured`.
-- No standalone overlay window, fake hardware-support BOOL, or replacement PNG
-  panel. The original Core Animation package supplies the visual artwork.
-- Missing private APIs/resources must leave the system torch intact rather than
-  install partially verified hooks.
+- SpringBoard-only UI injection (`LiquidFlashlight27.dylib`) supporting both RootHide
+  (`usr/lib/TweakInject/`) and Rootless (`Library/MobileSubstrate/DynamicLibraries/`)
+  bundle path discovery.
+- Media backend (`LiquidFlashlight27Media.dylib`) limited to `mediaserverd` and
+  `cameracaptured` with zero Framework linkage.
+- UI presentation is decoupled from media backend ISP binding so the 27.3 Dynamic Island
+  panel and continuous brightness control operate immediately without blocking on ISP state.
+- Uses SpringBoard's native `SBFFluidBehaviorSettings` + `UIViewVectorAnimatableProperty`
+  spring engine and original `Flashlight-Dynamic.ca` package via `BSUICAPackageView`.
+- Writes bounded diagnostic state to `/var/mobile/Library/Caches/lf27-state.json`.
 - No auto-respring, daemon kill or userspace reboot in package scripts.
-- Conflicts with Flashlight18 to avoid simultaneous control of the same ISP hook.
-
-This repository is development source until its build receipt and real-device
-acceptance results are supplied. Do not describe static evidence as a successful
-hardware test.

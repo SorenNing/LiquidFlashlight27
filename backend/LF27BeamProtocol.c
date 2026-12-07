@@ -1,4 +1,4 @@
-/* Ning&bazik1337; arm64e VA 0x4948..0x4c74, sample SHA256 in EVIDENCE.md. */
+/* Ning; arm64e VA 0x4948..0x4c74, sample SHA256 in EVIDENCE.md. */
 #include "LF27BeamProtocol.h"
 #include <math.h>
 #include <stddef.h>

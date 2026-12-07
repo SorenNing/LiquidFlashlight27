@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Evidence: flashlight18-106-audit/media-analysis/conclusion.md. */
+/* Ning. Evidence: local-isp-analysis */
 #ifndef LF27_BEAM_PROTOCOL_H
 #define LF27_BEAM_PROTOCOL_H
 #include <stdbool.h>

@@ -1,4 +1,4 @@
-// Ning&bazik1337. SpringBoard-only integration; no constructor in this module.
+// Ning. SpringBoard-only integration; no constructor in this module.
 #pragma once
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus

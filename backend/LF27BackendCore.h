@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Caller MUST serialize all operations (including driver calls). */
+/* Ning. Caller MUST serialize all operations (including driver calls). */
 #ifndef LF27_BACKEND_CORE_H
 #define LF27_BACKEND_CORE_H
 #include "LF27BeamProtocol.h"

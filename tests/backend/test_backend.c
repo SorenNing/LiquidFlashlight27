@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Native host-only tests, no ISP/dlopen/notify/hardware calls. */
+/* Ning. Native host-only tests, no ISP/dlopen/notify/hardware calls. */
 #include "LF27BackendCore.h"
 #include "expected.h"
 #include <assert.h>

@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Brightness hook/observer intentionally belongs to parent SBUI layer.
+/* Ning. Brightness hook/observer intentionally belongs to parent SBUI layer.
  * Evidence shows setLevel: AND setFlashlightLevel:withError: selectors, not an
  * established normalized-double SBUI setter. Do not conflate those two APIs. */
 #include "LF27TorchBridge.h"

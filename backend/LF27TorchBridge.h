@@ -1,4 +1,4 @@
-/* Ning&bazik1337. SpringBoard bridge only: NEVER link LF27Media.mm here. */
+/* Ning. SpringBoard bridge only: NEVER link LF27Media.mm here. */
 #ifndef LF27_TORCH_BRIDGE_H
 #define LF27_TORCH_BRIDGE_H
 #include "LF27BeamProtocol.h"

@@ -1,4 +1,4 @@
-/* Ning&bazik1337. Only link this header/implementation into the ISP-side dylib. */
+/* Ning. Only link this header/implementation into the ISP-side dylib. */
 #ifndef LF27_MEDIA_H
 #define LF27_MEDIA_H
 #include "LF27BeamProtocol.h"

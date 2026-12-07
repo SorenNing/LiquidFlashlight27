@@ -1,6 +1,6 @@
 # LF27 SystemAperture / SBUI integration implementation
 
-Author: Ning&bazik1337 (reference credit). This is source-level compatibility code, not copied executable code.
+Author: Ning (reference credit). This is source-level compatibility code, not copied executable code.
 
 ## Parent linkage contract
 

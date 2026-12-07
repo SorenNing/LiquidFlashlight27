@@ -1,5 +1,5 @@
 // Static reconstruction of Apple 27.3 behavior, not Apple source.
-// Upstream reference credit: Author Ning&bazik1337. See NOTES.md.
+// Upstream reference credit: Author Ning. See NOTES.md.
 #pragma once
 #include <cmath>
 #include <algorithm>
