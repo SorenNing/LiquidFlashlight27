@@ -1,0 +1,162 @@
+/* Ning&bazik1337. iOS 17.2.1 adaptation of audited Flashlight18 ISP ABI.
+ * NOT hardware verified. Notifications never dereference a historical C++ this. */
+#include "LF27Media.h"
+#include "LF27BackendCore.h"
+#include <dispatch/dispatch.h>
+#include <notify.h>
+#include <pthread.h>
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <atomic>
+#include <stdio.h>
+#include <unistd.h>
+
+namespace {
+pthread_mutex_t gMutex;
+pthread_once_t gOnce = PTHREAD_ONCE_INIT;
+dispatch_queue_t gQueue;
+LF27BackendCore gCore;
+int gBeamToken = -1, gStatusToken = -1, gDebugToken = -1;
+bool gBound = false, gH13 = false, gStatusPublished = false, gStatusWasBound = false;
+thread_local unsigned gDriverDepth = 0;
+uint64_t gLastStatus;
+LF27BackendError gBindError = LF27ErrorNoModule;
+void *gISPHandle; /* Kept open for the lifetime of the installed trampoline. */
+std::atomic<bool> gInstalling(false), gQueued(false), gInstalled(false);
+void setupMutex() {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&gMutex, &a);
+    pthread_mutexattr_destroy(&a);
+}
+struct Guard {
+    Guard() { pthread_once(&gOnce, setupMutex); pthread_mutex_lock(&gMutex); }
+    ~Guard() { pthread_mutex_unlock(&gMutex); }
+};
+LF27BackendStatus statusLocked() {
+    LF27BackendStatus s = { LF27StatusLifetimeUnverified, gBindError, 0 };
+    if (gBound) {
+        s.flags |= LF27StatusBound;
+        if (gH13) s.flags |= LF27StatusH13;
+        if (gCore.sourceKnown && gCore.packed) s.flags |= LF27StatusDevice;
+        if (gCore.dirty && gCore.planValid) s.flags |= LF27StatusApplied;
+        s.error = gCore.error; s.driverResult = gCore.driverResult;
+    }
+    return s;
+}
+void publishStatusLocked() {
+    char debugChannel[128];
+    snprintf(debugChannel, sizeof(debugChannel),
+             "com.ning.liquidflashlight27.backend.debug.%ld", (long)getpid());
+    /* An unbound companion daemon MUST NOT overwrite another daemon's readiness. */
+    const char *channel = gBound ? LF27_STATUS_CHANNEL : debugChannel;
+    int *token = gBound ? &gStatusToken : &gDebugToken;
+    if (*token == -1 && notify_register_check(channel, token) != 0) {
+        *token = -1; return;
+    }
+    uint64_t state = LF27EncodeBackendStatus(statusLocked());
+    if (gStatusPublished && gStatusWasBound == gBound && state == gLastStatus) return;
+    if (notify_set_state(*token, state) == 0 && notify_post(channel) == 0) {
+        gLastStatus = state; gStatusPublished = true; gStatusWasBound = gBound;
+    }
+}
+bool beamStateLocked(uint64_t *state) {
+    return gBeamToken != -1 && notify_get_state(gBeamToken, state) == 0;
+}
+int32_t replacement(void *device, uint32_t arg, uint32_t packed) {
+    Guard guard;
+    if (!device) return -1;
+    if (gDriverDepth) return gCore.individual ? gCore.individual(device, arg, packed) : -1;
+    ++gDriverDepth;
+    uint64_t state = 0;
+    bool valid = beamStateLocked(&state);
+    int32_t result = LF27CoreTorch(&gCore, device, arg, packed, valid, state);
+    --gDriverDepth;
+    publishStatusLocked();
+    return result;
+}
+void onBeamNotification() {
+    Guard guard;
+    if (!gBound) { publishStatusLocked(); return; }
+    uint64_t state = 0;
+    bool valid = beamStateLocked(&state);
+    LF27CoreNotify(&gCore, valid, state);
+    publishStatusLocked();
+}
+void bindLocked() {
+    if (gBound) return;
+    if (gBeamToken == -1) {
+        int token = -1;
+        uint32_t result = notify_register_dispatch(LF27_BEAM_CHANNEL, &token, gQueue,
+                                                   ^(int) { onBeamNotification(); });
+        if (result != 0) { gBindError = LF27ErrorNotify; publishStatusLocked(); return; }
+        gBeamToken = token;
+    }
+    using HookFn = void (*)(void *, void *, void **);
+    HookFn hook = reinterpret_cast<HookFn>(dlsym(RTLD_DEFAULT, "MSHookFunction"));
+    if (!hook) { gBindError = LF27ErrorHook; publishStatusLocked(); return; }
+    const char *paths[] = { "/System/Library/MediaCapture/H16ISP.mediacapture",
+                            "/System/Library/MediaCapture/H13ISP.mediacapture" };
+    const char *namesI[] = {
+        "_ZN6H16ISP12H16ISPDevice27SetIndividualTorchLEDLevelsEjj",
+        "_ZN6H13ISP12H13ISPDevice27SetIndividualTorchLEDLevelsEjj" };
+    const char *namesS[] = {
+        "_ZN6H16ISP12H16ISPDevice24SetSegmentTorchLEDLevelsEjhhhPKtPKy",
+        "_ZN6H13ISP12H13ISPDevice24SetSegmentTorchLEDLevelsEjhhhPKtPKy" };
+    bool sawModule = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        void *handle = dlopen(paths[i], RTLD_NOW | RTLD_NOLOAD); /* audited 0x12 */
+        if (!handle) continue;
+        sawModule = true;
+        void *individual = dlsym(handle, namesI[i]);
+        void *segment = dlsym(handle, namesS[i]);
+        if (!individual || !segment) { dlclose(handle); continue; }
+        /* Do not bind a half-supported ISP. H13 is also tried if H16 lacks symbols. */
+        LF27CoreInit(&gCore, nullptr, reinterpret_cast<LF27SegmentFn>(segment));
+        gISPHandle = handle;
+        hook(individual, reinterpret_cast<void *>(&replacement),
+             reinterpret_cast<void **>(&gCore.individual));
+        if (!gCore.individual) {
+            /* MSHookFunction has no return status. A missing trampoline is fatal;
+             * never dlclose or attempt a second patch after a possibly partial hook. */
+            gBindError = LF27ErrorHook; gInstalled.store(true);
+            publishStatusLocked(); return;
+        }
+        gBound = true; gH13 = i == 1; gBindError = LF27ErrorNone;
+        gInstalled.store(true);
+        publishStatusLocked(); return;
+    }
+    gBindError = sawModule ? LF27ErrorSymbols : LF27ErrorNoModule;
+    publishStatusLocked();
+}
+void scheduleBinding() {
+    if (!gQueue || gInstalled.load() || gInstalling.load() || gQueued.exchange(true)) return;
+    dispatch_async(gQueue, ^{
+        gInstalling.store(true);
+        { Guard guard; bindLocked(); }
+        gInstalling.store(false); gQueued.store(false);
+    });
+}
+void imageAdded(const struct mach_header *, intptr_t) {
+    /* Never dlopen/dlsym while dyld invokes this callback under its loader lock.
+     * Ignore images generated by our own attempt; no retry loop on missing exports. */
+    scheduleBinding();
+}
+__attribute__((constructor)) void start() {
+    gQueue = dispatch_queue_create("com.ning.liquidflashlight27.backend", DISPATCH_QUEUE_SERIAL);
+    _dyld_register_func_for_add_image(imageAdded);
+    scheduleBinding();
+}
+}
+extern "C" void LF27MediaRetryBinding(void) { scheduleBinding(); }
+extern "C" LF27BackendStatus LF27MediaCopyLocalStatus(void) {
+    Guard guard; return statusLocked();
+}
+extern "C" void LF27MediaInvalidateDevice(void *device) {
+    Guard guard;
+    if (!device || device == gCore.device) {
+        LF27CoreForgetDevice(&gCore); gCore.error = LF27ErrorExpiredDevice;
+        publishStatusLocked();
+    }
+}

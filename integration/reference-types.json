@@ -1,0 +1,1302 @@
+[
+  {
+    "class": "_VBzI01JuqoN56sV",
+    "methods": [
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0x4000"
+      }
+    ]
+  },
+  {
+    "class": "_csEvceXlJe3FwM9",
+    "methods": [
+      {
+        "selector": "init",
+        "types": "@16@0:8",
+        "imp": "0x7448"
+      },
+      {
+        "selector": "setDefaultValues",
+        "types": "v16@0:8",
+        "imp": "0x74b8"
+      },
+      {
+        "selector": "gestureScaling",
+        "types": "{CGPoint=dd}16@0:8",
+        "imp": "0x767c"
+      },
+      {
+        "selector": "minimumIntensity",
+        "types": "d16@0:8",
+        "imp": "0x76bc"
+      },
+      {
+        "selector": "setMinimumIntensity:",
+        "types": "v24@0:8d16",
+        "imp": "0x76c4"
+      },
+      {
+        "selector": "minimumHWIntensity",
+        "types": "d16@0:8",
+        "imp": "0x76cc"
+      },
+      {
+        "selector": "setMinimumHWIntensity:",
+        "types": "v24@0:8d16",
+        "imp": "0x76d4"
+      },
+      {
+        "selector": "gestureXScaling",
+        "types": "d16@0:8",
+        "imp": "0x76dc"
+      },
+      {
+        "selector": "setGestureXScaling:",
+        "types": "v24@0:8d16",
+        "imp": "0x76e4"
+      },
+      {
+        "selector": "gestureYScaling",
+        "types": "d16@0:8",
+        "imp": "0x76ec"
+      },
+      {
+        "selector": "setGestureYScaling:",
+        "types": "v24@0:8d16",
+        "imp": "0x76f4"
+      },
+      {
+        "selector": "gestureClampFactor",
+        "types": "d16@0:8",
+        "imp": "0x76fc"
+      },
+      {
+        "selector": "setGestureClampFactor:",
+        "types": "v24@0:8d16",
+        "imp": "0x7704"
+      },
+      {
+        "selector": "tapMoveThreshold",
+        "types": "d16@0:8",
+        "imp": "0x770c"
+      },
+      {
+        "selector": "setTapMoveThreshold:",
+        "types": "v24@0:8d16",
+        "imp": "0x7714"
+      },
+      {
+        "selector": "tapTimeThreshold",
+        "types": "d16@0:8",
+        "imp": "0x771c"
+      },
+      {
+        "selector": "setTapTimeThreshold:",
+        "types": "v24@0:8d16",
+        "imp": "0x7724"
+      },
+      {
+        "selector": "springAnimationSettings",
+        "types": "@16@0:8",
+        "imp": "0x772c"
+      },
+      {
+        "selector": "setSpringAnimationSettings:",
+        "types": "v24@0:8@16",
+        "imp": "0x7734"
+      },
+      {
+        "selector": "inertiaFactor",
+        "types": "d16@0:8",
+        "imp": "0x7740"
+      },
+      {
+        "selector": "setInertiaFactor:",
+        "types": "v24@0:8d16",
+        "imp": "0x7748"
+      },
+      {
+        "selector": "overshootClampFactor",
+        "types": "d16@0:8",
+        "imp": "0x7750"
+      },
+      {
+        "selector": "setOvershootClampFactor:",
+        "types": "v24@0:8d16",
+        "imp": "0x7758"
+      },
+      {
+        "selector": "heightStretchFactor",
+        "types": "d16@0:8",
+        "imp": "0x7760"
+      },
+      {
+        "selector": "setHeightStretchFactor:",
+        "types": "v24@0:8d16",
+        "imp": "0x7768"
+      },
+      {
+        "selector": "widthStretchFactor",
+        "types": "d16@0:8",
+        "imp": "0x7770"
+      },
+      {
+        "selector": "setWidthStretchFactor:",
+        "types": "v24@0:8d16",
+        "imp": "0x7778"
+      },
+      {
+        "selector": "persistenceDelay",
+        "types": "d16@0:8",
+        "imp": "0x7780"
+      },
+      {
+        "selector": "setPersistenceDelay:",
+        "types": "v24@0:8d16",
+        "imp": "0x7788"
+      },
+      {
+        "selector": "autoDismissalDelay",
+        "types": "d16@0:8",
+        "imp": "0x7790"
+      },
+      {
+        "selector": "setAutoDismissalDelay:",
+        "types": "v24@0:8d16",
+        "imp": "0x7798"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0x77a0"
+      }
+    ]
+  },
+  {
+    "class": "_XqKXmQSNB1AUaMS",
+    "methods": [
+      {
+        "selector": "isOn",
+        "types": "B16@0:8",
+        "imp": "0x78f8"
+      },
+      {
+        "selector": "isUnavailable",
+        "types": "B16@0:8",
+        "imp": "0x7900"
+      }
+    ]
+  },
+  {
+    "class": "_uTUn09RfS6pgYC1",
+    "methods": [
+      {
+        "selector": "initWithInitialIntensity:width:",
+        "types": "@32@0:8d16d24",
+        "imp": "0x7908"
+      },
+      {
+        "selector": "isOn",
+        "types": "B16@0:8",
+        "imp": "0x796c"
+      },
+      {
+        "selector": "isUnavailable",
+        "types": "B16@0:8",
+        "imp": "0x7974"
+      },
+      {
+        "selector": "isEqual:",
+        "types": "B24@0:8@16",
+        "imp": "0x797c"
+      },
+      {
+        "selector": "hash",
+        "types": "Q16@0:8",
+        "imp": "0x7a28"
+      },
+      {
+        "selector": "description",
+        "types": "@16@0:8",
+        "imp": "0x7a70"
+      },
+      {
+        "selector": "initialIntensity",
+        "types": "d16@0:8",
+        "imp": "0x7ac0"
+      },
+      {
+        "selector": "initialWidth",
+        "types": "d16@0:8",
+        "imp": "0x7ad0"
+      }
+    ]
+  },
+  {
+    "class": "_RCMf2Tb64hfcUAT",
+    "methods": [
+      {
+        "selector": "isOn",
+        "types": "B16@0:8",
+        "imp": "0x7ae0"
+      },
+      {
+        "selector": "isUnavailable",
+        "types": "B16@0:8",
+        "imp": "0x7ae8"
+      },
+      {
+        "selector": "isEqual:",
+        "types": "B24@0:8@16",
+        "imp": "0x7af0"
+      },
+      {
+        "selector": "hash",
+        "types": "Q16@0:8",
+        "imp": "0x7b40"
+      },
+      {
+        "selector": "description",
+        "types": "@16@0:8",
+        "imp": "0x7b48"
+      }
+    ]
+  },
+  {
+    "class": "_zqQdTI4ktkL33Ah",
+    "methods": [
+      {
+        "selector": "isOn",
+        "types": "B16@0:8",
+        "imp": "0x7b54"
+      },
+      {
+        "selector": "isUnavailable",
+        "types": "B16@0:8",
+        "imp": "0x7b5c"
+      },
+      {
+        "selector": "isEqual:",
+        "types": "B24@0:8@16",
+        "imp": "0x7b64"
+      },
+      {
+        "selector": "hash",
+        "types": "Q16@0:8",
+        "imp": "0x7bb4"
+      },
+      {
+        "selector": "description",
+        "types": "@16@0:8",
+        "imp": "0x7bbc"
+      }
+    ]
+  },
+  {
+    "class": "_Wi6H5dyDJkbVJSC",
+    "methods": [
+      {
+        "selector": "initWithPackageView:",
+        "types": "@24@0:8@16",
+        "imp": "0x7bc8"
+      },
+      {
+        "selector": "sensorShadowPortalLayer",
+        "types": "@16@0:8",
+        "imp": "0x7f48"
+      },
+      {
+        "selector": "updateIndicatorLayersForIntensity:width:animated:",
+        "types": "v36@0:8d16d24B32",
+        "imp": "0x8014"
+      },
+      {
+        "selector": "updateBeamLayersForIntensity:width:animated:",
+        "types": "v36@0:8d16d24B32",
+        "imp": "0x8374"
+      },
+      {
+        "selector": "setBeamIntensity:width:animated:",
+        "types": "v36@0:8d16d24B32",
+        "imp": "0x86fc"
+      },
+      {
+        "selector": "setTouching:animated:",
+        "types": "v24@0:8B16B20",
+        "imp": "0x8754"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0x87f4"
+      }
+    ]
+  },
+  {
+    "class": "_IqxdZ4oLXTkXniC",
+    "methods": [
+      {
+        "selector": "initWithBeamState:optionsProvider:",
+        "types": "@40@0:8{CGPoint=dd}16@32",
+        "imp": "0x8964"
+      },
+      {
+        "selector": "initWithFrame:beamState:optionsProvider:",
+        "types": "@72@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}48@64",
+        "imp": "0x8988"
+      },
+      {
+        "selector": "_setupLayers",
+        "types": "v16@0:8",
+        "imp": "0x8b44"
+      },
+      {
+        "selector": "_setupBeamState:",
+        "types": "v32@0:8{CGPoint=dd}16",
+        "imp": "0x8be4"
+      },
+      {
+        "selector": "sizeThatFits:",
+        "types": "{CGSize=dd}32@0:8{CGSize=dd}16",
+        "imp": "0x8e18"
+      },
+      {
+        "selector": "layoutSubviews",
+        "types": "v16@0:8",
+        "imp": "0x8e2c"
+      },
+      {
+        "selector": "_layoutSensorShadow",
+        "types": "v16@0:8",
+        "imp": "0x8f24"
+      },
+      {
+        "selector": "setSensorShadowHidden:",
+        "types": "v20@0:8B16",
+        "imp": "0x9170"
+      },
+      {
+        "selector": "setExpanded:intensity:width:",
+        "types": "v36@0:8B16d20d28",
+        "imp": "0x918c"
+      },
+      {
+        "selector": "isExpanded",
+        "types": "B16@0:8",
+        "imp": "0x91a4"
+      },
+      {
+        "selector": "_transitionToExpandedStateWithIntensity:width:",
+        "types": "v32@0:8d16d24",
+        "imp": "0x91b4"
+      },
+      {
+        "selector": "_transitionToCollapsedState",
+        "types": "v16@0:8",
+        "imp": "0x9294"
+      },
+      {
+        "selector": "setBeamState:",
+        "types": "v32@0:8{CGPoint=dd}16",
+        "imp": "0x92f0"
+      },
+      {
+        "selector": "_applyBeamState",
+        "types": "v16@0:8",
+        "imp": "0x937c"
+      },
+      {
+        "selector": "_flashlightStateForWidth:intensity:",
+        "types": "@32@0:8d16d24",
+        "imp": "0x9484"
+      },
+      {
+        "selector": "isTouching",
+        "types": "B16@0:8",
+        "imp": "0x9508"
+      },
+      {
+        "selector": "setTouching:",
+        "types": "v20@0:8B16",
+        "imp": "0x9518"
+      },
+      {
+        "selector": "sensorShadowHidden",
+        "types": "B16@0:8",
+        "imp": "0x9528"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0x9538"
+      }
+    ]
+  },
+  {
+    "class": "_FvJodrFRmvKZuQb",
+    "methods": [
+      {
+        "selector": "_shouldTryToBeginWithEvent:",
+        "types": "B24@0:8@16",
+        "imp": "0x95dc"
+      },
+      {
+        "selector": "touchesBegan:withEvent:",
+        "types": "v32@0:8@16@24",
+        "imp": "0x9614"
+      }
+    ]
+  },
+  {
+    "class": "_tvbJMUg9ICnkyrH",
+    "methods": [
+      {
+        "selector": "initWithOptionsProvider:state:fixedWidth:",
+        "types": "@36@0:8@16@24B32",
+        "imp": "0x9670"
+      },
+      {
+        "selector": "dealloc",
+        "types": "v16@0:8",
+        "imp": "0x977c"
+      },
+      {
+        "selector": "elementView",
+        "types": "@16@0:8",
+        "imp": "0x97e0"
+      },
+      {
+        "selector": "updateOrientation",
+        "types": "v16@0:8",
+        "imp": "0x985c"
+      },
+      {
+        "selector": "setElementOrientation:",
+        "types": "v24@0:8q16",
+        "imp": "0x98a8"
+      },
+      {
+        "selector": "loadView",
+        "types": "v16@0:8",
+        "imp": "0x98c8"
+      },
+      {
+        "selector": "viewIsAppearing:",
+        "types": "v20@0:8B16",
+        "imp": "0x99dc"
+      },
+      {
+        "selector": "viewWillAppear:",
+        "types": "v20@0:8B16",
+        "imp": "0x9a50"
+      },
+      {
+        "selector": "_animateUntracked:completion:",
+        "types": "v32@0:8@?16@?24",
+        "imp": "0x9a9c"
+      },
+      {
+        "selector": "_animateTracked:completion:",
+        "types": "v32@0:8@?16@?24",
+        "imp": "0x9ac0"
+      },
+      {
+        "selector": "_beamStateForState:currentBeamState:",
+        "types": "{CGPoint=dd}40@0:8@16{CGPoint=dd}24",
+        "imp": "0x9ae4"
+      },
+      {
+        "selector": "setState:",
+        "types": "v24@0:8@16",
+        "imp": "0x9c08"
+      },
+      {
+        "selector": "_toggleBeamState",
+        "types": "v16@0:8",
+        "imp": "0x9d44"
+      },
+      {
+        "selector": "currentIntensity",
+        "types": "d16@0:8",
+        "imp": "0x9e70"
+      },
+      {
+        "selector": "currentWidth",
+        "types": "d16@0:8",
+        "imp": "0x9e84"
+      },
+      {
+        "selector": "setExpanded:",
+        "types": "v20@0:8B16",
+        "imp": "0x9eb4"
+      },
+      {
+        "selector": "setPanEnabled:",
+        "types": "v20@0:8B16",
+        "imp": "0x9f4c"
+      },
+      {
+        "selector": "isBeamOn",
+        "types": "B16@0:8",
+        "imp": "0x9f5c"
+      },
+      {
+        "selector": "_hardwareIntensityFor:",
+        "types": "d24@0:8d16",
+        "imp": "0x9fa0"
+      },
+      {
+        "selector": "_saveTorchState",
+        "types": "v16@0:8",
+        "imp": "0xa020"
+      },
+      {
+        "selector": "_startPersistenceTimer",
+        "types": "v16@0:8",
+        "imp": "0xa10c"
+      },
+      {
+        "selector": "_invalidatePersistenceTimer",
+        "types": "v16@0:8",
+        "imp": "0xa2f4"
+      },
+      {
+        "selector": "_startDismissalTimer",
+        "types": "v16@0:8",
+        "imp": "0xa33c"
+      },
+      {
+        "selector": "_dismissalTimerDidFire:",
+        "types": "v24@0:8@16",
+        "imp": "0xa4dc"
+      },
+      {
+        "selector": "_invalidateDismissalTimer",
+        "types": "v16@0:8",
+        "imp": "0xa570"
+      },
+      {
+        "selector": "gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:",
+        "types": "B32@0:8@16@24",
+        "imp": "0xa5b8"
+      },
+      {
+        "selector": "gestureRecognizer:shouldRequireFailureOfGestureRecognizer:",
+        "types": "B32@0:8@16@24",
+        "imp": "0xa5c0"
+      },
+      {
+        "selector": "gestureRecognizer:shouldReceiveTouch:",
+        "types": "B32@0:8@16@24",
+        "imp": "0xa5c8"
+      },
+      {
+        "selector": "_hasActiveTouches",
+        "types": "B16@0:8",
+        "imp": "0xa69c"
+      },
+      {
+        "selector": "_panGestureHandler",
+        "types": "v16@0:8",
+        "imp": "0xa6cc"
+      },
+      {
+        "selector": "_updateDelegateStateAnimated:",
+        "types": "v20@0:8B16",
+        "imp": "0xad14"
+      },
+      {
+        "selector": "_tapGestureHandler",
+        "types": "v16@0:8",
+        "imp": "0xadc8"
+      },
+      {
+        "selector": "_overshootForNormalized:",
+        "types": "d24@0:8d16",
+        "imp": "0xae1c"
+      },
+      {
+        "selector": "_updatePreferredContentRectForUnconstrainedPoint:",
+        "types": "v32@0:8{CGPoint=dd}16",
+        "imp": "0xae40"
+      },
+      {
+        "selector": "_canShowWhileLocked",
+        "types": "B16@0:8",
+        "imp": "0xb118"
+      },
+      {
+        "selector": "_accessibilitySetTorchState:",
+        "types": "v32@0:8{CGPoint=dd}16",
+        "imp": "0xb120"
+      },
+      {
+        "selector": "setElementView:",
+        "types": "v24@0:8@16",
+        "imp": "0xb1ec"
+      },
+      {
+        "selector": "delegate",
+        "types": "@16@0:8",
+        "imp": "0xb200"
+      },
+      {
+        "selector": "setDelegate:",
+        "types": "v24@0:8@16",
+        "imp": "0xb234"
+      },
+      {
+        "selector": "elementOrientation",
+        "types": "q16@0:8",
+        "imp": "0xb248"
+      },
+      {
+        "selector": "isExpanded",
+        "types": "B16@0:8",
+        "imp": "0xb258"
+      },
+      {
+        "selector": "shouldDismissWhenOff",
+        "types": "B16@0:8",
+        "imp": "0xb268"
+      },
+      {
+        "selector": "preferredContentRect",
+        "types": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
+        "imp": "0xb278"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0xb290"
+      }
+    ]
+  },
+  {
+    "class": "_vk8XckP31Smws0t",
+    "methods": [
+      {
+        "selector": "sizeThatFits:",
+        "types": "{CGSize=dd}32@0:8{CGSize=dd}16",
+        "imp": "0xb358"
+      },
+      {
+        "selector": "intrinsicContentSize",
+        "types": "{CGSize=dd}16@0:8",
+        "imp": "0xb368"
+      }
+    ]
+  },
+  {
+    "class": "_RK2z2Ze6sGMAC1K",
+    "methods": [
+      {
+        "selector": "touchesBegan:withEvent:",
+        "types": "v32@0:8@16@24",
+        "imp": "0xb378"
+      },
+      {
+        "selector": "touchesMoved:withEvent:",
+        "types": "v32@0:8@16@24",
+        "imp": "0xb3e0"
+      },
+      {
+        "selector": "touchesEnded:withEvent:",
+        "types": "v32@0:8@16@24",
+        "imp": "0xb3e4"
+      },
+      {
+        "selector": "touchesCancelled:withEvent:",
+        "types": "v32@0:8@16@24",
+        "imp": "0xb3e8"
+      },
+      {
+        "selector": "handler",
+        "types": "@?16@0:8",
+        "imp": "0xb3ec"
+      },
+      {
+        "selector": "setHandler:",
+        "types": "v24@0:8@?16",
+        "imp": "0xb3fc"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0xb408"
+      }
+    ]
+  },
+  {
+    "class": "_GSWUnOk2s89QSAb",
+    "methods": [
+      {
+        "selector": "initWithContent:",
+        "types": "@24@0:8@16",
+        "imp": "0xb41c"
+      },
+      {
+        "selector": "sizeThatFits:",
+        "types": "{CGSize=dd}32@0:8{CGSize=dd}16",
+        "imp": "0xb760"
+      },
+      {
+        "selector": "intrinsicContentSize",
+        "types": "{CGSize=dd}16@0:8",
+        "imp": "0xb770"
+      },
+      {
+        "selector": "layoutSubviews",
+        "types": "v16@0:8",
+        "imp": "0xb780"
+      },
+      {
+        "selector": "_applyRevealed:",
+        "types": "v20@0:8B16",
+        "imp": "0xb824"
+      },
+      {
+        "selector": "setRevealed:animated:",
+        "types": "v24@0:8B16B20",
+        "imp": "0xb8c8"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0xba6c"
+      }
+    ]
+  },
+  {
+    "class": "_qo7ymqxSzMYN28M",
+    "methods": [
+      {
+        "selector": "methodSignatureForSelector:",
+        "types": "@24@0:8:16",
+        "imp": "0xbbd0"
+      },
+      {
+        "selector": "forwardInvocation:",
+        "types": "v24@0:8@16",
+        "imp": "0xbd28"
+      },
+      {
+        "selector": "initWithState:coverSheetViewController:fixedWidth:",
+        "types": "@36@0:8@16@24B32",
+        "imp": "0xbda8"
+      },
+      {
+        "selector": "dealloc",
+        "types": "v16@0:8",
+        "imp": "0xbf6c"
+      },
+      {
+        "selector": "setFlashlightState:",
+        "types": "v24@0:8@16",
+        "imp": "0xbff4"
+      },
+      {
+        "selector": "shouldRemainActiveWhileFlashlightIsOff",
+        "types": "B16@0:8",
+        "imp": "0xc0e0"
+      },
+      {
+        "selector": "elementIdentifier",
+        "types": "@16@0:8",
+        "imp": "0xc118"
+      },
+      {
+        "selector": "clientIdentifier",
+        "types": "@16@0:8",
+        "imp": "0xc208"
+      },
+      {
+        "selector": "viewProvider",
+        "types": "@16@0:8",
+        "imp": "0xc25c"
+      },
+      {
+        "selector": "element",
+        "types": "@16@0:8",
+        "imp": "0xc260"
+      },
+      {
+        "selector": "shouldSuppressElementWhileOnCoversheet",
+        "types": "B16@0:8",
+        "imp": "0xc264"
+      },
+      {
+        "selector": "hasActivityBehavior",
+        "types": "B16@0:8",
+        "imp": "0xc26c"
+      },
+      {
+        "selector": "leadingView",
+        "types": "@16@0:8",
+        "imp": "0xc274"
+      },
+      {
+        "selector": "trailingView",
+        "types": "@16@0:8",
+        "imp": "0xc324"
+      },
+      {
+        "selector": "minimalView",
+        "types": "@16@0:8",
+        "imp": "0xc378"
+      },
+      {
+        "selector": "isMinimalPresentationPossible",
+        "types": "B16@0:8",
+        "imp": "0xc37c"
+      },
+      {
+        "selector": "customView",
+        "types": "@16@0:8",
+        "imp": "0xc384"
+      },
+      {
+        "selector": "_canShowWhileLocked",
+        "types": "B16@0:8",
+        "imp": "0xc38c"
+      },
+      {
+        "selector": "setLayoutMode:reason:",
+        "types": "v32@0:8q16q24",
+        "imp": "0xc394"
+      },
+      {
+        "selector": "_beginCollapsePhases",
+        "types": "v16@0:8",
+        "imp": "0xc4e4"
+      },
+      {
+        "selector": "_scheduleCollapsePhaseEnd:started:",
+        "types": "v28@0:8i16d20",
+        "imp": "0xc4f8"
+      },
+      {
+        "selector": "minimumSupportedLayoutMode",
+        "types": "q16@0:8",
+        "imp": "0xc6b8"
+      },
+      {
+        "selector": "maximumSupportedLayoutMode",
+        "types": "q16@0:8",
+        "imp": "0xc6c0"
+      },
+      {
+        "selector": "layoutModeChangeReason",
+        "types": "q16@0:8",
+        "imp": "0xc6c8"
+      },
+      {
+        "selector": "preferredEdgeOutsetsForLayoutMode:suggestedOutsets:maximumOutsets:",
+        "types": "{NSDirectionalEdgeInsets=dddd}88@0:8q16{NSDirectionalEdgeInsets=dddd}24{NSDirectionalEdgeInsets=dddd}56",
+        "imp": "0xc6d0"
+      },
+      {
+        "selector": "layoutHostContainerViewDidLayoutSubviews:",
+        "types": "v24@0:8@16",
+        "imp": "0xc770"
+      },
+      {
+        "selector": "_removeTouchCatcher",
+        "types": "v16@0:8",
+        "imp": "0xc7d8"
+      },
+      {
+        "selector": "_updateTouchCatcherInContainerView:",
+        "types": "v24@0:8@16",
+        "imp": "0xc818"
+      },
+      {
+        "selector": "_touchCatcherTappedWithContainerView:",
+        "types": "v24@0:8@16",
+        "imp": "0xcadc"
+      },
+      {
+        "selector": "_layoutContentViewInContainerView:",
+        "types": "v24@0:8@16",
+        "imp": "0xcbd0"
+      },
+      {
+        "selector": "_frameForContentViewInContainerView:",
+        "types": "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",
+        "imp": "0xcf1c"
+      },
+      {
+        "selector": "isProvidedViewConcentric:inLayoutMode:",
+        "types": "B32@0:8@16q24",
+        "imp": "0xd088"
+      },
+      {
+        "selector": "_setCustomViewExpanded:",
+        "types": "v20@0:8B16",
+        "imp": "0xd098"
+      },
+      {
+        "selector": "_setupContentViewInContainerView:",
+        "types": "v24@0:8@16",
+        "imp": "0xd0dc"
+      },
+      {
+        "selector": "contentProviderWillTransitionToSize:inContainerView:transitionCoordinator:",
+        "types": "v48@0:8{CGSize=dd}16@32@40",
+        "imp": "0xd174"
+      },
+      {
+        "selector": "takeAlertingAssertionWithReason:",
+        "types": "v24@0:8@16",
+        "imp": "0xd438"
+      },
+      {
+        "selector": "_alertingAssertionDidInvalidate:withReason:",
+        "types": "v32@0:8@16@24",
+        "imp": "0xd610"
+      },
+      {
+        "selector": "_gbiNcVDPsTcPRGo:",
+        "types": "B24@0:8@16",
+        "imp": "0xd628"
+      },
+      {
+        "selector": "_resetAlertTimer",
+        "types": "v16@0:8",
+        "imp": "0xd694"
+      },
+      {
+        "selector": "intrinsicCompactContainerSize",
+        "types": "{CGSize=dd}16@0:8",
+        "imp": "0xd6e8"
+      },
+      {
+        "selector": "keyColor",
+        "types": "@16@0:8",
+        "imp": "0xd73c"
+      },
+      {
+        "selector": "setObstructionEdge:",
+        "types": "v24@0:8q16",
+        "imp": "0xd744"
+      },
+      {
+        "selector": "elementOrientation",
+        "types": "q16@0:8",
+        "imp": "0xd794"
+      },
+      {
+        "selector": "systemApertureCustomLayout",
+        "types": "q16@0:8",
+        "imp": "0xd7cc"
+      },
+      {
+        "selector": "systemApertureLayoutCustomizingOptions",
+        "types": "q16@0:8",
+        "imp": "0xd7d4"
+      },
+      {
+        "selector": "overridesConcentricPaddingForView:inLayoutMode:",
+        "types": "B32@0:8@16q24",
+        "imp": "0xd7dc"
+      },
+      {
+        "selector": "concentricPaddingOverrideForView:inLayoutMode:",
+        "types": "d32@0:8@16q24",
+        "imp": "0xd7ec"
+      },
+      {
+        "selector": "inhibitSystemPanGesture",
+        "types": "B16@0:8",
+        "imp": "0xd7f4"
+      },
+      {
+        "selector": "inhibitSystemLongPressGesture",
+        "types": "B16@0:8",
+        "imp": "0xd804"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerDidChangeIntensity:width:animated:",
+        "types": "v36@0:8d16d24B32",
+        "imp": "0xd814"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerDidToggleFlashlight",
+        "types": "v16@0:8",
+        "imp": "0xd888"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerDidChangePreferredContentRect",
+        "types": "v16@0:8",
+        "imp": "0xd8dc"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerCancelSystemApertureGestureHandlers",
+        "types": "v16@0:8",
+        "imp": "0xd92c"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerUpdatePersistedIntensity:width:",
+        "types": "v32@0:8d16d24",
+        "imp": "0xd930"
+      },
+      {
+        "selector": "dynamicFlashlightViewControllerShouldDismiss",
+        "types": "v16@0:8",
+        "imp": "0xd988"
+      },
+      {
+        "selector": "_leadingPackageStateForState:",
+        "types": "@24@0:8@16",
+        "imp": "0xd9ec"
+      },
+      {
+        "selector": "_textColorForState:",
+        "types": "@24@0:8@16",
+        "imp": "0xda64"
+      },
+      {
+        "selector": "conformsToCSBehaviorProviding",
+        "types": "v16@0:8",
+        "imp": "0xdb18"
+      },
+      {
+        "selector": "conformsToCSExternalBehaviorProviding",
+        "types": "v16@0:8",
+        "imp": "0xdb1c"
+      },
+      {
+        "selector": "coverSheetIdentifier",
+        "types": "@16@0:8",
+        "imp": "0xdb20"
+      },
+      {
+        "selector": "participantState",
+        "types": "q16@0:8",
+        "imp": "0xdb48"
+      },
+      {
+        "selector": "notificationBehavior",
+        "types": "q16@0:8",
+        "imp": "0xdb5c"
+      },
+      {
+        "selector": "proximityDetectionMode",
+        "types": "q16@0:8",
+        "imp": "0xdb64"
+      },
+      {
+        "selector": "restrictedCapabilities",
+        "types": "Q16@0:8",
+        "imp": "0xdb6c"
+      },
+      {
+        "selector": "scrollingStrategy",
+        "types": "q16@0:8",
+        "imp": "0xdb74"
+      },
+      {
+        "selector": "idleTimerDuration",
+        "types": "q16@0:8",
+        "imp": "0xdb7c"
+      },
+      {
+        "selector": "idleTimerMode",
+        "types": "q16@0:8",
+        "imp": "0xdb84"
+      },
+      {
+        "selector": "idleWarnMode",
+        "types": "q16@0:8",
+        "imp": "0xdb8c"
+      },
+      {
+        "selector": "delegate",
+        "types": "@16@0:8",
+        "imp": "0xdb94"
+      },
+      {
+        "selector": "setDelegate:",
+        "types": "v24@0:8@16",
+        "imp": "0xdbc0"
+      },
+      {
+        "selector": "flashlightState",
+        "types": "@16@0:8",
+        "imp": "0xdbcc"
+      },
+      {
+        "selector": "activityHost",
+        "types": "@16@0:8",
+        "imp": "0xdbd4"
+      },
+      {
+        "selector": "setActivityHost:",
+        "types": "v24@0:8@16",
+        "imp": "0xdc00"
+      },
+      {
+        "selector": "layoutHost",
+        "types": "@16@0:8",
+        "imp": "0xdc0c"
+      },
+      {
+        "selector": "setLayoutHost:",
+        "types": "v24@0:8@16",
+        "imp": "0xdc38"
+      },
+      {
+        "selector": "elementHost",
+        "types": "@16@0:8",
+        "imp": "0xdc44"
+      },
+      {
+        "selector": "setElementHost:",
+        "types": "v24@0:8@16",
+        "imp": "0xdc70"
+      },
+      {
+        "selector": "layoutMode",
+        "types": "q16@0:8",
+        "imp": "0xdc7c"
+      },
+      {
+        "selector": "setLayoutMode:",
+        "types": "v24@0:8q16",
+        "imp": "0xdc84"
+      },
+      {
+        "selector": "layoutModeChangeTime",
+        "types": "d16@0:8",
+        "imp": "0xdc8c"
+      },
+      {
+        "selector": "collapsePhase",
+        "types": "i16@0:8",
+        "imp": "0xdc94"
+      },
+      {
+        "selector": "preferredLayoutMode",
+        "types": "q16@0:8",
+        "imp": "0xdc9c"
+      },
+      {
+        "selector": "setPreferredLayoutMode:",
+        "types": "v24@0:8q16",
+        "imp": "0xdca4"
+      },
+      {
+        "selector": "obstructionEdge",
+        "types": "q16@0:8",
+        "imp": "0xdcac"
+      },
+      {
+        "selector": "gestureHandler",
+        "types": "@16@0:8",
+        "imp": "0xdcb4"
+      },
+      {
+        "selector": "setGestureHandler:",
+        "types": "v24@0:8@16",
+        "imp": "0xdcbc"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0xdcc8"
+      }
+    ]
+  },
+  {
+    "class": "_z8LcIfR4ccBabyu",
+    "methods": [
+      {
+        "selector": "start",
+        "types": "v16@0:8",
+        "imp": "0xde60"
+      },
+      {
+        "selector": "activeElement",
+        "types": "@16@0:8",
+        "imp": "0xdeec"
+      },
+      {
+        "selector": "isFlashlightElement:",
+        "types": "B24@0:8@16",
+        "imp": "0xdf38"
+      },
+      {
+        "selector": "_systemApertureController",
+        "types": "@16@0:8",
+        "imp": "0xdf94"
+      },
+      {
+        "selector": "_coverSheetViewController",
+        "types": "@16@0:8",
+        "imp": "0xe114"
+      },
+      {
+        "selector": "_canTurnFlashlightOn",
+        "types": "B16@0:8",
+        "imp": "0xe198"
+      },
+      {
+        "selector": "_dynamicFlashlightState",
+        "types": "@16@0:8",
+        "imp": "0xe1d4"
+      },
+      {
+        "selector": "_updateFlashlightElementsForReason:",
+        "types": "v24@0:8@16",
+        "imp": "0xe25c"
+      },
+      {
+        "selector": "toggleFlashlightForReason:",
+        "types": "v24@0:8@16",
+        "imp": "0xe540"
+      },
+      {
+        "selector": "flashlightLevelDidChange:",
+        "types": "v24@0:8Q16",
+        "imp": "0xe5cc"
+      },
+      {
+        "selector": "flashlightAvailabilityDidChange:",
+        "types": "v20@0:8B16",
+        "imp": "0xe624"
+      },
+      {
+        "selector": "flashlightOverheatedDidChange:",
+        "types": "v20@0:8B16",
+        "imp": "0xe67c"
+      },
+      {
+        "selector": "dynamicFlashlightActivityElementDidChangeIntensity:width:animated:",
+        "types": "v36@0:8d16d24B32",
+        "imp": "0xe6d4"
+      },
+      {
+        "selector": "dynamicFlashlightActivityElementDidCollapse",
+        "types": "v16@0:8",
+        "imp": "0xe6dc"
+      },
+      {
+        "selector": "dynamicFlashlightActivityElementDidUpdatePersistedIntensity:width:",
+        "types": "v32@0:8d16d24",
+        "imp": "0xe734"
+      },
+      {
+        "selector": "dynamicFlashlightActivityElementRequestsTogglingFlashlight",
+        "types": "v16@0:8",
+        "imp": "0xe744"
+      },
+      {
+        "selector": ".cxx_destruct",
+        "types": "v16@0:8",
+        "imp": "0xe79c"
+      }
+    ]
+  }
+]
