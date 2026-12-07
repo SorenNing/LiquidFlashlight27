@@ -65,6 +65,8 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     LF27::Settings _settings;
     LF27::RootState _rootStateEnum;
     BOOL _rootStatePrimed, _touchingCached, _showingMaxCached;
+    BOOL _sensorVisibleCached;
+    CGRect _sensorFrameCached;
     NSString *_rootState;
     BOOL _compatibleWithRuntime, _ready, _layerStateSupported, _layerSpeedIsFloat;
     NSError *_failureReason;
@@ -209,27 +211,56 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     if (!_ready || !NSThread.isMainThread) return NO;
     if (!std::isfinite(intensity) || !std::isfinite(width)) return [self fail:@"Non-finite presentation state"];
     LF27::Point p{width, intensity};
-    LF27::Beam b = LF27::beam(p);
-    LF27::Indicator d = LF27::indicator(p);
-    auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
     LF27::RootState nextRoot = LF27::state(p, expanded, _settings);
-    if (!_rootStatePrimed || nextRoot != _rootStateEnum) {
-        NSString *rootState = @"State 0";
-        switch (nextRoot) {
-            case LF27::RootState::Collapsed: break;
-            case LF27::RootState::Off: rootState = @"Off"; break;
-            case LF27::RootState::Narrow: rootState = @"State 1 - narrowest"; break;
-            case LF27::RootState::On: rootState = @"State 1"; break;
-        }
-        // Perform discrete CA state transitions outside setDisableActions:YES so expand/collapse animates smoothly.
+
+    // Match native iOS 27.3 _transitionToCollapsedState: animate directly to "State 0"
+    // without overwriting model layers afterward (which would clobber the collapse transition).
+    if (!expanded) {
         @try {
-            if (![self root:rootState animated:animated]) return NO;
+            if (_touchingCached) {
+                [self layerState:@"normal" layer:_indicatorLayer animated:animated];
+                _touchingCached = NO;
+            }
+            if (!_rootStatePrimed || _rootStateEnum != LF27::RootState::Collapsed) {
+                [CATransaction begin];
+                BOOL ok = [self root:@"State 0" animated:animated];
+                [CATransaction commit];
+                if (!ok) return NO;
+                _rootStateEnum = LF27::RootState::Collapsed;
+                _rootStatePrimed = YES;
+            }
+            return YES;
+        } @catch (NSException *e) {
+            return [self fail:[@"Collapse state write: " stringByAppendingString:e.reason ?: e.name]];
+        }
+    }
+
+    BOOL expandingFromCollapsed = (!_rootStatePrimed || _rootStateEnum == LF27::RootState::Collapsed);
+    NSString *rootState = @"State 1";
+    switch (nextRoot) {
+        case LF27::RootState::Collapsed: rootState = @"State 0"; break;
+        case LF27::RootState::Off: rootState = @"Off"; break;
+        case LF27::RootState::Narrow: rootState = @"State 1 - narrowest"; break;
+        case LF27::RootState::On: rootState = @"State 1"; break;
+    }
+
+    // When already expanded, update discrete CA state transitions (On/Narrow/Off) outside setDisableActions:YES.
+    if (!expandingFromCollapsed && nextRoot != _rootStateEnum) {
+        @try {
+            [CATransaction begin];
+            BOOL ok = [self root:rootState animated:animated];
+            [CATransaction commit];
+            if (!ok) return NO;
             _rootStateEnum = nextRoot;
             _rootStatePrimed = YES;
         } @catch (NSException *e) {
             return [self fail:[@"Root state write: " stringByAppendingString:e.reason ?: e.name]];
         }
     }
+
+    LF27::Beam b = LF27::beam(p);
+    LF27::Indicator d = LF27::indicator(p);
+    auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     @try {
@@ -260,6 +291,23 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
         _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
         _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
+    } @catch (NSException *e) {
+        return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
+    } @finally {
+        [CATransaction commit];
+    }
+
+    // Match native iOS 27.3 _transitionToExpandedStateWithIntensity:width: prime beam layers first,
+    // then transition root CA state from "State 0" -> active state with animation enabled.
+    @try {
+        if (expandingFromCollapsed) {
+            [CATransaction begin];
+            BOOL ok = [self root:rootState animated:animated];
+            [CATransaction commit];
+            if (!ok) return NO;
+            _rootStateEnum = nextRoot;
+            _rootStatePrimed = YES;
+        }
         if (touching != _touchingCached) {
             NSString *touch = touching ? @"touching" : @"normal";
             [self layerState:touch layer:_indicatorLayer animated:YES];
@@ -272,20 +320,34 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         }
         return YES;
     } @catch (NSException *e) {
-        return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
-    } @finally {
-        [CATransaction commit];
+        return [self fail:[@"Layer substate write: " stringByAppendingString:e.reason ?: e.name]];
     }
 }
 
 - (BOOL)layoutSensorShadowInLayer:(CALayer *)container apertureFrame:(CGRect)frame visible:(BOOL)visible {
     if (!_ready || !NSThread.isMainThread) return NO;
-    CALayer *source = _layers[@"sensor hiding gradient"];
-    if (!visible) { source.hidden = YES; _portal.hidden = YES; return YES; }
+    CALayer *source = _sensorHidingGradient;
+    if (!visible) {
+        if (_sensorVisibleCached || !source.hidden || (_portal && !_portal.hidden)) {
+            source.hidden = YES;
+            _portal.hidden = YES;
+            _sensorVisibleCached = NO;
+            _sensorFrameCached = CGRectZero;
+        }
+        return YES;
+    }
     if (![container isKindOfClass:CALayer.class] || CGRectIsNull(frame) || CGRectIsInfinite(frame) || CGRectIsEmpty(frame) ||
         !std::isfinite(frame.origin.x) || !std::isfinite(frame.origin.y) ||
         !std::isfinite(frame.size.width) || !std::isfinite(frame.size.height)) {
         source.hidden = YES; _portal.hidden = YES;
+        _sensorVisibleCached = NO; _sensorFrameCached = CGRectZero;
+        return YES;
+    }
+    if (_sensorVisibleCached && _portal && _portal.superlayer == container &&
+        fabs(frame.origin.x - _sensorFrameCached.origin.x) < 0.5 &&
+        fabs(frame.origin.y - _sensorFrameCached.origin.y) < 0.5 &&
+        fabs(frame.size.width - _sensorFrameCached.size.width) < 0.5 &&
+        fabs(frame.size.height - _sensorFrameCached.size.height) < 0.5) {
         return YES;
     }
     @try {
@@ -308,11 +370,15 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _portal.hidden = NO;
         if (_portal.superlayer != container) [container addSublayer:_portal];
         _portal.position = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame) + CGRectGetHeight(_portal.frame) * .5);
+        _sensorVisibleCached = YES;
+        _sensorFrameCached = frame;
         return YES;
     } @catch (NSException *) {
         source.hidden = YES;
         [_portal removeFromSuperlayer];
         _portal = nil;
+        _sensorVisibleCached = NO;
+        _sensorFrameCached = CGRectZero;
         return YES;
     }
 }

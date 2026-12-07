@@ -155,6 +155,23 @@ def source_contracts():
     dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
     assert 'if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
 
+    # iOS 17 upward-drag gesture protection, TallRect corner radius & smooth transition contracts (0.1.5).
+    install = body(source, 'static bool LF27InstallHooks(NSString **outError)')
+    assert 'LF27InitHotSelectors();' in install
+    assert 'SBSystemApertureViewController' in install
+    for sel in ('gestureRecognizer:shouldReceiveTouch:',
+                'gestureRecognizerShouldBegin:',
+                'gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:',
+                '_collapseExpandedElementIfPossible',
+                '_handleResizePan:'):
+        assert sel in install, f'Missing iOS 17 gesture protection hook: {sel}'
+    assert '_resizePanGesture' in install and '_interactionLongPressGesture' in install
+    assert 'SBSAContainerViewDescription' in install
+    assert 'setIDCornerRadius:' in install and 'setID0CornerRadius:' in install
+    assert 'LF27ZeroDelayPan' in panel and 'shouldBeRequiredToFailByGestureRecognizer:' in panel
+    assert 'flushTorchStateAsync' in body(source, 'static void LF27SetLayoutMode(id self, SEL cmd, long long mode, long long reason)')
+    assert 'LF27ShouldSuppressHardwareEcho' in body(source, 'static void LF27StockLevel(id self, SEL cmd, unsigned long long level)')
+
 
 def main():
     source_contracts()

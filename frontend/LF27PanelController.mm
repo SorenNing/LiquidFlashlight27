@@ -3,6 +3,7 @@
 #import "LF27NativeAnimator.h"
 #import "LF27Math.hpp"
 #import <UIKit/UIGestureRecognizerSubclass.h>
+#import <objc/message.h>
 // Same zero-delay state transition as native 0x22a72a4ac, without any 27-only class.
 @interface LF27ZeroDelayPan : UIPanGestureRecognizer @end
 @implementation LF27ZeroDelayPan
@@ -50,7 +51,7 @@
     CGPoint _touchOrigin;
     CFTimeInterval _touchTime;
     double _direction;
-    BOOL _expanded,_available,_active,_touching,_presentedTouching,_compatible,_emitting;
+    BOOL _expanded,_available,_active,_touching,_presentedTouching,_suppressPresentation,_compatible,_emitting;
     NSError *_failureReason;
     CGRect _apertureFrame;BOOL _shadowVisible;
     NSTimer *_dismissTimer;
@@ -73,7 +74,7 @@
     };
     _animator.presentationChanged=^(double width,double intensity){
         LF27PanelController *strong=weakSelf;
-        if(!strong || !strong->_available)return;
+        if(!strong || !strong->_available || !strong->_expanded || strong->_suppressPresentation)return;
         if(![strong->_package applyIntensity:intensity width:width expanded:strong->_expanded touching:strong->_touching animated:NO])
             [strong reject:strong->_package.failureReason.localizedDescription?:@"CA package presentation rejected"];
     };
@@ -86,6 +87,7 @@
 - (BOOL)isReady {return _compatible&&_package.isReady&&_animator.isReady&&_available&&!_failureReason;}
 - (BOOL)readiness {return self.isReady;}
 - (BOOL)isExpanded {return _expanded;}
+- (BOOL)isInteracting {return _active||_touching;}
 - (BOOL)available {return _available;}
 - (NSError *)failureReason {
     if(_failureReason)return _failureReason;
@@ -105,7 +107,12 @@
     view.package=_package.packageView;[view addSubview:_package.packageView];
     _pan=[[LF27ZeroDelayPan alloc] initWithTarget:self action:@selector(pan:)];
     _pan.minimumNumberOfTouches=1;_pan.maximumNumberOfTouches=1;
-    _pan.cancelsTouchesInView=YES;_pan.delegate=self;[view addGestureRecognizer:_pan];
+    _pan.cancelsTouchesInView=YES;_pan.delaysTouchesBegan=NO;_pan.delaysTouchesEnded=NO;
+    SEL hystSel=sel_registerName("_setHysteresis:");
+    if([_pan respondsToSelector:hystSel]) ((void(*)(id,SEL,double))objc_msgSend)(_pan,hystSel,0.0);
+    SEL horizSel=sel_registerName("_setCanPanHorizontally:");
+    if([_pan respondsToSelector:horizSel]) ((void(*)(id,SEL,BOOL))objc_msgSend)(_pan,horizSel,YES);
+    _pan.delegate=self;[view addGestureRecognizer:_pan];
     view.isAccessibilityElement=NO;view.accessibilityLabel=NSLocalizedString(@"Flashlight",nil);
     _package.packageView.accessibilityElementsHidden=YES;
     _intensityAccessibility=[[LF27AxisAccessibilityElement alloc] initWithAccessibilityContainer:view];
@@ -123,7 +130,7 @@
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    [self updateAccessibility];
+    if(UIAccessibilityIsVoiceOverRunning())[self updateAccessibility];
     if(self.isReady && _shadowVisible && ![_package layoutSensorShadowInLayer:self.view.layer apertureFrame:_apertureFrame visible:YES])
         [self reject:_package.failureReason.localizedDescription?:@"Sensor shadow refused"];
 }
@@ -163,16 +170,22 @@
 }
 - (void)setExpanded:(BOOL)expanded {
     if(!NSThread.isMainThread || !self.isReady)return;
+    BOOL changed=(_expanded!=expanded);
     _expanded=expanded;[self cancelInteraction];_pan.enabled=expanded;_presentedTouching=NO;
     [_dismissTimer invalidate];_dismissTimer=nil;
-    // Start animated CA expand/collapse first so any synchronous vector callback sees the target state already primed.
+    if(!changed)return;
+    // Sync animator vector silently before running the animated CA expand/collapse transition
+    // so synchronous vector presentation callbacks cannot clobber the CA state animation.
+    _suppressPresentation=YES;
+    BOOL syncOK=[_animator setWidth:_model.width intensity:_model.intensity tracking:NO animated:NO];
+    _suppressPresentation=NO;
+    if(!syncOK){
+        [self reject:_animator.failureReason.localizedDescription?:@"Native animator sync rejected"];return;
+    }
     if(![_package applyIntensity:_model.intensity width:_model.width expanded:expanded touching:NO animated:YES]) {
         [self reject:_package.failureReason.localizedDescription?:@"CA expand/collapse rejected"];return;
     }
-    if(![_animator setWidth:_model.width intensity:_model.intensity tracking:NO animated:NO]){
-        [self reject:_animator.failureReason.localizedDescription?:@"Native animator sync rejected"];return;
-    }
-    [self updateAccessibility];
+    if(UIAccessibilityIsVoiceOverRunning())[self updateAccessibility];
     [self updatePreferredSize:_model];
 }
 - (void)setSensorShadowApertureFrame:(CGRect)frame visible:(BOOL)visible {
@@ -198,7 +211,7 @@
             [self reject:self.failureReason.localizedDescription?:@"Native presentation rejected"];return;
         }
     }
-    if(!_active || UIAccessibilityIsVoiceOverRunning())[self updateAccessibility];
+    if(UIAccessibilityIsVoiceOverRunning())[self updateAccessibility];
 }
 - (void)updateAccessibility {
     if(!self.isViewLoaded)return;
@@ -253,15 +266,30 @@
     [self updatePreferredSize:_model];[self scheduleDismissIfOff];return self.isReady;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    (void)touch;
     if(!self.isReady||!_expanded||_emitting||recognizer!=_pan)return NO;
     [_dismissTimer invalidate];_dismissTimer=nil;
+    id<LF27PanelControllerDelegate> delegate=self.delegate;
+    if([delegate respondsToSelector:@selector(panelWillBeginInteraction)])
+        [delegate panelWillBeginInteraction];
     _touching=YES;[self presentModelAnimated:YES tracking:YES];return self.isReady;
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {return YES;}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {
+    (void)a; (void)b;
+    // Never run simultaneously with SpringBoard's swipe-up collapse pan or long-press gesture.
+    return NO;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)b {
+    if(a!=_pan || !_expanded || !b || b==_pan)return NO;
+    return [b isKindOfClass:UIPanGestureRecognizer.class] || [b isKindOfClass:UILongPressGestureRecognizer.class];
+}
 - (void)pan:(UIPanGestureRecognizer *)pan {
     if(!NSThread.isMainThread||!self.isReady||!_expanded||pan!=_pan)return;
     UIGestureRecognizerState state=pan.state;
     if(state==UIGestureRecognizerStateBegan){
+        id<LF27PanelControllerDelegate> delegate=self.delegate;
+        if([delegate respondsToSelector:@selector(panelWillBeginInteraction)])
+            [delegate panelWillBeginInteraction];
         _active=YES;_touching=YES;_touchOrigin=[pan locationInView:self.view];
         if(!std::isfinite(_touchOrigin.x)||!std::isfinite(_touchOrigin.y)){[self reject:@"Invalid touch origin"];return;}
         _direction=_touchOrigin.x>CGRectGetMidX(self.view.bounds)?1:-1;

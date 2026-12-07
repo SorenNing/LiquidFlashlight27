@@ -4,6 +4,8 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol LF27PanelControllerDelegate <NSObject>
 - (void)panelRequestedIntensity:(double)intensity width:(double)width;
 - (void)panelRequestedPower:(BOOL)on;
+@optional
+- (void)panelWillBeginInteraction;
 @end
 @interface LF27PanelController : UIViewController
 @property(nonatomic,weak,nullable) id<LF27PanelControllerDelegate> delegate;
@@ -12,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,readonly,getter=isCompatibleWithRuntime) BOOL compatibleWithRuntime;
 @property(nonatomic,readonly,nullable) NSError *failureReason;
 @property(nonatomic,readonly,getter=isExpanded) BOOL expanded;
+@property(nonatomic,readonly,getter=isInteracting) BOOL interacting;
 @property(nonatomic,readonly) BOOL available;
 // All methods/main view lifecycle are main-thread-only. Missing ABI/resources => !isReady,
 // hidden noninteractive view. Host must check isReady BEFORE embedding.
