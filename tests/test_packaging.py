@@ -50,10 +50,10 @@ with tempfile.TemporaryDirectory(prefix='lf27-packtest-',dir='/tmp' if sys.platf
   for f in sorted(bld.RESOURCE.rglob('*')):
    if not f.is_file():continue
    dst=bundle/f.relative_to(bld.RESOURCE);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dst)
-  (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.6'}))
+  (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.7'}))
   docs=root/'usr/share/doc'/bld.PKG;docs.mkdir(parents=True)
   for n in ('README.md','NOTICE.md','firmware-manifest.json'):shutil.copyfile(P/n,docs/n)
-  deb=td/(bld.PKG+'_0.1.6_iphoneos-'+arch+'.deb')
+  deb=td/(bld.PKG+'_0.1.7_iphoneos-'+arch+'.deb')
   rep=bld.pack(stage,deb,arch)
   assert rep['resources_verified']==26 and rep['arch']==arch
   if shutil.which('dpkg-deb'):

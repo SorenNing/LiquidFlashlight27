@@ -11,6 +11,14 @@
     [super touchesBegan:touches withEvent:event];
     if(self.state==UIGestureRecognizerStatePossible)self.state=UIGestureRecognizerStateBegan;
 }
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)preventedGestureRecognizer {
+    (void)preventedGestureRecognizer;
+    return YES;
+}
+- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)preventingGestureRecognizer {
+    (void)preventingGestureRecognizer;
+    return NO;
+}
 @end
 @interface LF27PanelView : UIView
 @property(nonatomic,weak) UIView *package;

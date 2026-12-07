@@ -156,7 +156,7 @@ def source_contracts():
     dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
     assert 'if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
 
-    # Pure 27.3 lifecycle, elastic popToCustom spring, tap-outside dismiss & minimum overhead contracts (0.1.6).
+    # Pure 27.3 lifecycle, real iOS 17 elastic spring injection, cross-window touch protection & minimum overhead contracts (0.1.7).
     install = body(source, 'static bool LF27InstallHooks(NSString **outError)')
     assert 'LF27InitHotSelectors();' in install
     assert 'SBSystemApertureViewController' in install
@@ -164,24 +164,30 @@ def source_contracts():
                 'gestureRecognizerShouldBegin:',
                 'gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:',
                 '_collapseExpandedElementIfPossible',
-                '_handleResizePan:'):
-        assert sel in install, f'Missing iOS 17 gesture protection hook: {sel}'
+                '_handleResizePan:',
+                '_propertyUpdateBlockArrayForPropertyIdentity:ofObject:withDescription:withTransitionDescription:forceSingle:behaviorSettingsArray:updateDescriptionsArray:'):
+        assert sel in install, f'Missing iOS 17 hook: {sel}'
     assert '_resizePanGesture' in install and '_interactionLongPressGesture' in install
     assert 'SBSAContainerViewDescription' in install
     assert 'SBSystemApertureSettings' in install
     assert 'customInterfaceElementTransitionSettings' in install
     assert 'compactInterfaceElementTransitionSettings' in install
-    # Regressions permanently banned in 0.1.6:
+    # Regressions permanently banned in 0.1.7:
     assert 'setIDCornerRadius:' not in source and 'setID0CornerRadius:' not in source
     assert '650 * NSEC_PER_MSEC' not in source
     assert 'queue:NSOperationQueue.mainQueue' not in source
+    assert 'insertSubview:panel atIndex:0' not in source
+    assert 'bringSubviewToFront:panel' in source
+    assert 'LF27TouchInsideView' in source and 'LF27GestureInsideView' in source
     assert 'setPreferredLayoutMode:", 2' in body(source, '- (void)refresh')
     assert 'setPreferredLayoutMode:", 3' not in body(source, '- (void)refresh')
-    assert 'dismissExpanded:' in body(source, 'static bool LF27AVCShouldReceiveTouch(id self, SEL cmd, id gesture, id touch)')
+    recv = body(source, 'static bool LF27AVCShouldReceiveTouch(id self, SEL cmd, id gesture, id touch)')
+    assert 'dispatch_after(' in recv and 'dismissExpanded:' in recv
     assert 'dismissExpanded:' in body(source, 'static bool LF27AVCCollapse(id self, SEL cmd)')
     assert 'applyTransitionLayoutInContainer:' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
-    assert 'kLF27PopExpandResponse = 0.40' in source and 'kLF27PopExpandDamping = 0.78' in source
+    assert 'kLF27PopExpandResponse = 0.44' in source and 'kLF27PopExpandDamping = 0.62' in source
     assert 'LF27ZeroDelayPan' in panel and 'shouldBeRequiredToFailByGestureRecognizer:' in panel
+    assert 'canBePreventedByGestureRecognizer:' in panel
     assert '[state.panel invalidate];' in body(source, '- (void)dropElement:(NSString *)reason')
     assert '- (void)invalidate' in anim
     pkg = (ROOT / 'frontend/LF27PackageController.mm').read_text()
