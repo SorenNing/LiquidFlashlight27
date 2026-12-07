@@ -21,6 +21,7 @@
 static NSError *LF27Error(NSString *text);
 static const char *LF27Unqualified(const char *t);
 static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments);
+static NSString *gLF27VerifiedBundlePath;
 
 static NSError *LF27Error(NSString *text) {
     return [NSError errorWithDomain:@"LF27Frontend" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
@@ -65,6 +66,8 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     LF27::Settings _settings;
     LF27::RootState _rootStateEnum;
     BOOL _rootStatePrimed, _touchingCached, _showingMaxCached;
+    BOOL _hasAppliedGeometry;
+    double _lastAppliedIntensity, _lastAppliedWidth;
     BOOL _sensorVisibleCached;
     CGRect _sensorFrameCached;
     NSString *_rootState;
@@ -111,18 +114,22 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         NSURL *root = [bundle URLForResource:@"Flashlight-Dynamic" withExtension:@"ca"];
         if (!root) { [self fail:@"Missing original Flashlight-Dynamic.ca"]; return self; }
         NSURL *base = [root URLByDeletingLastPathComponent];
-        for (NSString *path in manifest) {
-            NSURL *u = [base URLByAppendingPathComponent:path];
-            NSData *data = [NSData dataWithContentsOfURL:u options:NSDataReadingMappedIfSafe error:nil];
-            if (!data || data.length > UINT32_MAX) { [self fail:[@"Missing resource: " stringByAppendingString:path]]; return self; }
-            unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-            CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
-            NSMutableString *actual = [NSMutableString string];
-            for (unsigned char byte : digest) [actual appendFormat:@"%02x", byte];
-            if (![actual isEqualToString:manifest[path]]) {
-                [self fail:[@"Original-firmware SHA256 mismatch: " stringByAppendingString:path]];
-                return self;
+        NSString *basePath = base.path;
+        if (!basePath.length || ![gLF27VerifiedBundlePath isEqualToString:basePath]) {
+            for (NSString *path in manifest) {
+                NSURL *u = [base URLByAppendingPathComponent:path];
+                NSData *data = [NSData dataWithContentsOfURL:u options:NSDataReadingMappedIfSafe error:nil];
+                if (!data || data.length > UINT32_MAX) { [self fail:[@"Missing resource: " stringByAppendingString:path]]; return self; }
+                unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+                CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+                NSMutableString *actual = [NSMutableString string];
+                for (unsigned char byte : digest) [actual appendFormat:@"%02x", byte];
+                if (![actual isEqualToString:manifest[path]]) {
+                    [self fail:[@"Original-firmware SHA256 mismatch: " stringByAppendingString:path]];
+                    return self;
+                }
             }
+            gLF27VerifiedBundlePath = [basePath copy];
         }
         _view = [(BSUICAPackageView *)[cls alloc] initWithURL:root];
         if (!_view) { [self fail:@"BSUICAPackageView initWithURL: returned nil"]; return self; }
@@ -216,6 +223,7 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     // Match native iOS 27.3 _transitionToCollapsedState: animate directly to "State 0"
     // without overwriting model layers afterward (which would clobber the collapse transition).
     if (!expanded) {
+        _hasAppliedGeometry = NO;
         @try {
             if (_touchingCached) {
                 [self layerState:@"normal" layer:_indicatorLayer animated:animated];
@@ -236,6 +244,11 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     }
 
     BOOL expandingFromCollapsed = (!_rootStatePrimed || _rootStateEnum == LF27::RootState::Collapsed);
+    if (!expandingFromCollapsed && nextRoot == _rootStateEnum && touching == _touchingCached &&
+        _hasAppliedGeometry && fabs(intensity - _lastAppliedIntensity) < 1e-4 &&
+        fabs(width - _lastAppliedWidth) < 1e-4) {
+        return YES;
+    }
     NSString *rootState = @"State 1";
     switch (nextRoot) {
         case LF27::RootState::Collapsed: rootState = @"State 0"; break;
@@ -291,6 +304,9 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
         _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
         _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
+        _hasAppliedGeometry = YES;
+        _lastAppliedIntensity = intensity;
+        _lastAppliedWidth = width;
     } @catch (NSException *e) {
         return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
     } @finally {

@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Unit hardware intensity and unit width, matching the delegate's units.
 - (void)updateIntensity:(double)intensity width:(double)width on:(BOOL)on available:(BOOL)available;
 - (void)setExpanded:(BOOL)expanded;
+- (void)invalidate;
 // Optional aperture geometry in controller.view coordinates, never a hardcoded island frame.
 - (void)setSensorShadowApertureFrame:(CGRect)frame visible:(BOOL)visible;
 @end

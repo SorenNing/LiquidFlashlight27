@@ -148,7 +148,14 @@
     [self cancelInteraction];
     [self presentModelAnimated:NO tracking:NO];
 }
-- (void)dealloc {[_dismissTimer invalidate];_animator.presentationChanged=nil;_animator.failureOccurred=nil;}
+- (void)invalidate {
+    [_dismissTimer invalidate];
+    _dismissTimer = nil;
+    [self cancelInteraction];
+    self.delegate = nil;
+    [_animator invalidate];
+}
+- (void)dealloc {[self invalidate];}
 - (void)updateIntensity:(double)intensity width:(double)width on:(BOOL)on available:(BOOL)available {
     if(!NSThread.isMainThread)return;
     if(!std::isfinite(intensity)||!std::isfinite(width)){[self reject:@"Non-finite external flashlight state"];return;}

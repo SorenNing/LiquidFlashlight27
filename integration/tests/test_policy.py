@@ -150,12 +150,13 @@ def source_contracts():
     assert 'CFPreferencesSynchronize(gStateDomain' in source
     layout = re.sub(r'\s+', '', body(source, '- (void)layoutInContainer:(UIView *)container'))
     assert 'container.window.screen==UIScreen.mainScreen' in layout
-    assert 'panel.hidden=!expanded||!self.panel.isReady||suppressed;' in layout
+    assert 'panel.hidden=!self.panel.isReady||!self.panel.available||suppressed;' in layout
+    assert 'panel.alpha=canShow?1.0:0.0;' in layout
     panel = (ROOT / 'frontend/LF27PanelController.mm').read_text()
     dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
     assert 'if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
 
-    # iOS 17 upward-drag gesture protection, TallRect corner radius & smooth transition contracts (0.1.5).
+    # Pure 27.3 lifecycle, elastic popToCustom spring, tap-outside dismiss & minimum overhead contracts (0.1.6).
     install = body(source, 'static bool LF27InstallHooks(NSString **outError)')
     assert 'LF27InitHotSelectors();' in install
     assert 'SBSystemApertureViewController' in install
@@ -167,8 +168,24 @@ def source_contracts():
         assert sel in install, f'Missing iOS 17 gesture protection hook: {sel}'
     assert '_resizePanGesture' in install and '_interactionLongPressGesture' in install
     assert 'SBSAContainerViewDescription' in install
-    assert 'setIDCornerRadius:' in install and 'setID0CornerRadius:' in install
+    assert 'SBSystemApertureSettings' in install
+    assert 'customInterfaceElementTransitionSettings' in install
+    assert 'compactInterfaceElementTransitionSettings' in install
+    # Regressions permanently banned in 0.1.6:
+    assert 'setIDCornerRadius:' not in source and 'setID0CornerRadius:' not in source
+    assert '650 * NSEC_PER_MSEC' not in source
+    assert 'queue:NSOperationQueue.mainQueue' not in source
+    assert 'setPreferredLayoutMode:", 2' in body(source, '- (void)refresh')
+    assert 'setPreferredLayoutMode:", 3' not in body(source, '- (void)refresh')
+    assert 'dismissExpanded:' in body(source, 'static bool LF27AVCShouldReceiveTouch(id self, SEL cmd, id gesture, id touch)')
+    assert 'dismissExpanded:' in body(source, 'static bool LF27AVCCollapse(id self, SEL cmd)')
+    assert 'applyTransitionLayoutInContainer:' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
+    assert 'kLF27PopExpandResponse = 0.40' in source and 'kLF27PopExpandDamping = 0.78' in source
     assert 'LF27ZeroDelayPan' in panel and 'shouldBeRequiredToFailByGestureRecognizer:' in panel
+    assert '[state.panel invalidate];' in body(source, '- (void)dropElement:(NSString *)reason')
+    assert '- (void)invalidate' in anim
+    pkg = (ROOT / 'frontend/LF27PackageController.mm').read_text()
+    assert 'gLF27VerifiedBundlePath' in pkg
     assert 'flushTorchStateAsync' in body(source, 'static void LF27SetLayoutMode(id self, SEL cmd, long long mode, long long reason)')
     assert 'LF27ShouldSuppressHardwareEcho' in body(source, 'static void LF27StockLevel(id self, SEL cmd, unsigned long long level)')
 

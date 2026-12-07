@@ -83,13 +83,35 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
 @implementation LF27NativeAnimator {
     id _vector, _behavior, _transformer;
     void (^_presentationCallback)(void);
-    SEL _mutateSel, _presentationSel, _animateSel;
-    BOOL _ready;
+    SEL _mutateSel, _presentationSel, _animateSel, _invalidateSel;
+    BOOL _ready, _vectorCanInvalidate, _transformerCanInvalidate;
     NSError *_failureReason;
 }
 
 - (BOOL)isReady { return _ready; }
 - (NSError *)failureReason { return _failureReason; }
+
+- (void)invalidate {
+    _ready = NO;
+    self.presentationChanged = nil;
+    self.failureOccurred = nil;
+    _presentationCallback = nil;
+    id vec = _vector;
+    id tx = _transformer;
+    _vector = nil;
+    _transformer = nil;
+    _behavior = nil;
+    if (vec && _vectorCanInvalidate && _invalidateSel) {
+        @try { ((void(*)(id, SEL))objc_msgSend)(vec, _invalidateSel); } @catch (...) {}
+    }
+    if (tx && _transformerCanInvalidate && _invalidateSel) {
+        @try { ((void(*)(id, SEL))objc_msgSend)(tx, _invalidateSel); } @catch (...) {}
+    }
+}
+
+- (void)dealloc {
+    [self invalidate];
+}
 
 - (BOOL)fail:(NSString *)reason {
     _ready = NO;
@@ -203,6 +225,8 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
         _mutateSel = sel_registerName("_mutateValue:");
         _presentationSel = sel_registerName("_presentationValue");
         _animateSel = NSSelectorFromString(animateSelector);
+        _invalidateSel = sel_registerName("invalidate");
+        _vectorCanInvalidate = LF27Signature(_vector, @"invalidate", "v", @[]) != nil;
         _ready = YES;
         if (![self setWidth:width intensity:intensity tracking:NO animated:NO]) return self;
         double initialWidth = 0, initialIntensity = 0;
@@ -225,6 +249,7 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
             __unsafe_unretained id transformer = nil;
             [tcall getReturnValue:&transformer];
             _transformer = transformer;
+            _transformerCanInvalidate = _transformer && LF27Signature(_transformer, @"invalidate", "v", @[]) != nil;
         }
     } @catch (NSException *e) {
         [self fail:[@"Native animator setup exception: " stringByAppendingString:e.reason ?: e.name]];

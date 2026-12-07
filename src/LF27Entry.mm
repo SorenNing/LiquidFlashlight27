@@ -7,7 +7,7 @@
 static void LF27WriteEntryDiag(NSString *stage, NSString *dylibPath, NSString *bundlePath, NSString *error) {
     @try {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.5";
+        d[@"version"] = @"0.1.6";
         d[@"stage"] = stage ?: @"unknown";
         if (dylibPath) d[@"dylibPath"] = dylibPath;
         if (bundlePath) d[@"bundlePath"] = bundlePath;
@@ -73,7 +73,6 @@ __attribute__((constructor)) static void LF27Start(void) {
                 NSLog(@"[LiquidFlashlight27] resource bundle missing (dylib=%@); system flashlight left intact", dylibPath);
                 return;
             }
-            LF27WriteEntryDiag(@"bundle-found", dylibPath, bundle.bundlePath, nil);
             LF27InstallIntegration(bundle);
         });
     }

@@ -11,5 +11,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithWidth:(double)width intensity:(double)intensity;
 - (BOOL)setWidth:(double)width intensity:(double)intensity tracking:(BOOL)tracking animated:(BOOL)animated;
 - (BOOL)getPresentationWidth:(double *)width intensity:(double *)intensity;
+- (void)invalidate;
 @end
 NS_ASSUME_NONNULL_END
