@@ -701,6 +701,9 @@ static id LF27ApertureController(void){
 }
 - (void)stop {
     if(self.terminating)return;
+    // Capture while registration/panel and lifecycle admission are still intact.
+    if(self.started)[self captureTorchState];
+    [self flushTorchState]; // Synchronous: do not lose the pending debounce on exit.
     [self dropElement:@"LF27 SpringBoard lifecycle stop"];
     self.terminating=YES;self.started=NO;
     CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)self,CFSTR(LF27_STATUS_CHANNEL),nullptr);

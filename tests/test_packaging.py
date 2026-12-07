@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Host-only archive/signature parser tests. Synthetic data is not Apple signing."""
 from pathlib import Path
-import importlib.util,struct,hashlib,io,tarfile,gzip
+import importlib.util,struct,hashlib,io,tarfile,gzip,plistlib,shutil,subprocess,sys,tempfile
 P=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(P/'tools'))
 def module(name):
  s=importlib.util.spec_from_file_location(name,P/'tools'/(name+'.py'));m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 v=module('verify');bld=module('build')
@@ -20,17 +21,54 @@ assert v.signature_pages(page+sig,len(page),len(sig))['code_pages_verified']==1
 try:v.signature_pages(b'B'+page[1:]+sig,len(page),len(sig))
 except AssertionError:pass
 else:raise AssertionError('tampered code page accepted')
-# Exercise real Mach-O load-command offsets and dependency extraction as well.
-name=b'/usr/lib/libSystem.B.dylib\0';dylibsize=(24+len(name)+7)&~7
-load=struct.pack('<6I',0xc,dylibsize,24,0,0,0)+name
-load+=b'\0'*(dylibsize-len(load))
-commands=struct.pack('<6I',0x32,24,2,0x110000,0x110000,0)+load+struct.pack('<4I',0x1d,16,4096,len(sig))
+def synthetic_macho(arch,deps):
+ subtype=0x80000002 if arch=='arm64e' else 0
+ cmds=bytearray(struct.pack('<6I',0x32,24,2,0x110000,0x110000,0))
+ for d in deps:
+  raw=d.encode()+b'\0';sz=(24+len(raw)+7)&~7
+  cmds+=struct.pack('<6I',0xc,sz,24,0,0,0)+raw+b'\0'*(sz-24-len(raw))
+ cmds+=struct.pack('<4I',0x1d,16,4096,len(sig))
+ header=struct.pack('<8I',0xfeedfacf,0x100000c,subtype,6,2+len(deps),len(cmds),0,0)
+ code=header+bytes(cmds);assert len(code)<=4096;code+=b'\0'*(4096-len(code))
+ c=bytearray(cd);c[hofs:]=hashlib.sha256(code).digest()
+ return code+struct.pack('>5I',0xfade0cc0,20+len(c),1,0,20)+bytes(c)
 for arch,subtype in [('arm64',0),('arm64e',0x80000002)]:
- header=struct.pack('<8I',0xfeedfacf,0x100000c,subtype,6,3,len(commands),0,0)
- code=header+commands;code+=b'\0'*(4096-len(code))
- cd[hofs:]=hashlib.sha256(code).digest()
- signed=code+struct.pack('>5I',0xfade0cc0,20+len(cd),1,0,20)+cd
+ signed=synthetic_macho(arch,['/usr/lib/libSystem.B.dylib'])
  result=v.verify_macho(signed,arch)
  assert result['dependencies']==['/usr/lib/libSystem.B.dylib'] and result['platform']=='iOS'
  assert result['code_pages_verified']==1 and result['cpusubtype']==hex(subtype)
+# End-to-end production pack() + verify_deb() with real plists/resources and synthetic Mach-O fixtures.
+with tempfile.TemporaryDirectory(prefix='lf27-packtest-',dir='/tmp' if sys.platform.startswith('linux') else None) as td:
+ td=Path(td)
+ for arch in ('arm64','arm64e'):
+  stage=td/('stage-'+arch);root=stage/('var/jb' if arch=='arm64' else '')
+  dyn=root/'Library/MobileSubstrate/DynamicLibraries';dyn.mkdir(parents=True)
+  (dyn/'LiquidFlashlight27.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
+  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib']))
+  for n in ('LiquidFlashlight27.plist','LiquidFlashlight27Media.plist'):shutil.copyfile(P/'packaging'/n,dyn/n)
+  bundle=root/'Library/Application Support/LiquidFlashlight27.bundle';bundle.mkdir(parents=True)
+  for f in sorted(bld.RESOURCE.rglob('*')):
+   if not f.is_file():continue
+   dst=bundle/f.relative_to(bld.RESOURCE);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dst)
+  (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.0'}))
+  docs=root/'usr/share/doc'/bld.PKG;docs.mkdir(parents=True)
+  for n in ('README.md','NOTICE.md','firmware-manifest.json'):shutil.copyfile(P/n,docs/n)
+  deb=td/(bld.PKG+'_0.1.0_iphoneos-'+arch+'.deb')
+  rep=bld.pack(stage,deb,arch)
+  assert rep['resources_verified']==26 and rep['arch']==arch
+  if shutil.which('dpkg-deb'):
+   subprocess.run(['dpkg-deb','-I',str(deb)],check=True,stdout=subprocess.DEVNULL)
+   subprocess.run(['dpkg-deb','-c',str(deb)],check=True,stdout=subprocess.DEVNULL)
+   subprocess.run(['dpkg-deb','-x',str(deb),str(td/('unpacked-'+arch))],check=True)
+  # Negative control 1: reproduce run 47721885541 OpenStep plist rejection.
+  (dyn/'LiquidFlashlight27.plist').write_text('{ Filter = { Bundles = ("com.apple.springboard"); }; }\n')
+  try:bld.pack(stage,td/('bad-plist-'+arch+'.deb'),arch)
+  except plistlib.InvalidFileException:pass
+  else:raise AssertionError('OpenStep plist unexpectedly accepted')
+  shutil.copyfile(P/'packaging/LiquidFlashlight27.plist',dyn/'LiquidFlashlight27.plist')
+  # Negative control 2: Media dylib must reject Framework linkage.
+  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
+  try:bld.pack(stage,td/('bad-media-'+arch+'.deb'),arch)
+  except AssertionError:pass
+  else:raise AssertionError('Media framework linkage unexpectedly accepted')
 print('LF27_ARCHIVE_AND_CODEDIRECTORY_PARSER_OK synthetic_fixture=true hardware_test=false')
