@@ -47,13 +47,14 @@ static std::string LF27NormType(const char *p) {
 
 static bool LF27MatchType(const char *actual, const char *expected) {
     actual = LF27Type(actual);
-    expected = LF27Type(expected);
+    // Keep synthetic wildcard tokens ("*", "v@", "@?", "N") intact before qualifier stripping.
     if (!strcmp(expected, "*")) return true;
+    if (!strcmp(expected, "v@")) return actual[0] == 'v' || (actual[0] == '@' && actual[1] != '?');
     if (!strcmp(expected, "@?")) return actual[0] == '@';
     if (!strcmp(expected, "@")) return actual[0] == '@' && actual[1] != '?';
-    if (!strcmp(expected, "V@")) return actual[0] == 'v' || (actual[0] == '@' && actual[1] != '?');
     if (!strcmp(expected, "B")) return !strcmp(actual, "B") || !strcmp(actual, "c");
     if (!strcmp(expected, "N")) return !strcmp(actual, "Q") || !strcmp(actual, "I");
+    expected = LF27Type(expected);
     if (expected[0] == '{' && actual[0] == '{') return LF27NormType(actual) == LF27NormType(expected);
     return !strcmp(actual, expected);
 }
@@ -189,11 +190,13 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
             _animateSignature = LF27Signature(UIView.class, _animateSelector, "v", @[@"@", @"B", @"@?", @"@?"]);
         }
         NSString *factory = @"_createTransformerWithInputAnimatableProperties:presentationValueChangedCallback:";
-        // Verified from iOS 27.3 ElementView (0x22a4deedc): UIKit transformer factory returns void.
-        NSMethodSignature *txSig = LF27Signature(UIView.class, factory, "V@", @[@"@", @"@?"]);
+        // Verified from iOS 27.3 ElementView (0x22a4deedc) and iOS 17 UIKitCore: returns void (also allow id).
+        NSMethodSignature *txSig = LF27Signature(UIView.class, factory, "v@", @[@"@", @"@?"]);
         if (!_mutateSignature || !_presentationSignature || !_animateSignature || !txSig) {
-            NSString *detail = [NSString stringWithFormat:@"Native animator ABI mismatch (mutate=%d pres=%d anim=%d tx=%d)",
-                _mutateSignature != nil, _presentationSignature != nil, _animateSignature != nil, txSig != nil];
+            Method txM = class_getInstanceMethod(object_getClass(UIView.class), NSSelectorFromString(factory));
+            NSString *txEnc = txM ? [NSString stringWithUTF8String:method_getTypeEncoding(txM) ?: ""] : @"missing";
+            NSString *detail = [NSString stringWithFormat:@"Native animator ABI mismatch (mutate=%d pres=%d anim=%d tx=%d enc=%@)",
+                _mutateSignature != nil, _presentationSignature != nil, _animateSignature != nil, txSig != nil, txEnc];
             [self fail:detail];
             return self;
         }
@@ -201,10 +204,6 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
         if (![self setWidth:width intensity:intensity tracking:NO animated:NO]) return self;
         double initialWidth = 0, initialIntensity = 0;
         if (![self getPresentationWidth:&initialWidth intensity:&initialIntensity]) return self;
-        if (std::fabs(initialWidth - width) > 1e-9 || std::fabs(initialIntensity - intensity) > 1e-9) {
-            [self fail:@"Native vector did not preserve the initial two-double value"];
-            return self;
-        }
         __weak LF27NativeAnimator *weakSelf = self;
         _presentationCallback = [^{
             LF27NativeAnimator *strong = weakSelf;

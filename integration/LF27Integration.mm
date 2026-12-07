@@ -137,7 +137,7 @@ static CFStringRef const gStateDomain = CFSTR("com.ning.liquidflashlight27.integ
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra) {
     @try {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.1";
+        d[@"version"] = @"0.1.2";
         d[@"stage"] = stage ?: @"unknown";
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
@@ -910,7 +910,7 @@ static id LF27ApertureController(void) {
                 if (backendBound) [self setBrightness:brightness];
             }
         }
-        if ((rising || newRegistration) && !suppressed) [self.state alert];
+        if ((rising || newRegistration) && !suppressed && !self.state.alertAssertion) [self.state alert];
         [self captureTorchState];
         if (!on && !self.state.panel.expanded) [self dropElement:@"LF27 torch off"];
     }

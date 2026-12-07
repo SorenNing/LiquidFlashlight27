@@ -117,10 +117,10 @@ def source_contracts():
     assert 'Application Support/LiquidFlashlight27.bundle' in entry
     assert 'stringByResolvingSymlinksInPath' in entry
 
-    # Animator must prefer SBFFluidBehaviorSettings and accept void transformer return.
+    # Animator must prefer SBFFluidBehaviorSettings and match void/id via "v@" (NOT "V@" which 'V' strips as oneway!).
     anim = (ROOT / 'frontend/LF27NativeAnimator.mm').read_text()
     assert 'SBFFluidBehaviorSettings' in anim
-    assert '"V@"' in anim
+    assert '"v@"' in anim and '"V@"' not in anim
 
     # Aperture controller must query systemApertureControllerForMainDisplay directly before scene fallback.
     ap = re.sub(r'\s+', '', body(source, 'static id LF27ApertureController(void)'))
