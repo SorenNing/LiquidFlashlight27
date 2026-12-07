@@ -130,6 +130,13 @@ def source_contracts():
     create = body(source, 'static bool LF27CreateElementClass(NSString **outError)')
     assert 'if (p) class_addProtocol(cls, p);' in create
 
+    # initWithIdentifier: MUST receive an SAElementIdentifying object, NEVER a raw NSString literal.
+    assert 'LF27MakeIdentifier()' in source
+    assert 'initWithIdentifier:identifier contentProvider:cp' in source
+    assert 'initWithIdentifier:@"' not in source
+    assert 'SAElementIdentifying' in source
+    assert '@catch (NSException *e)' in body(source, '- (void)refresh')
+
     # Hook installer must have pure ObjC runtime fallback if MSHookMessageEx is unavailable.
     hook = body(source, 'static bool LF27HookObjCMethod(Class cls, SEL sel, IMP replacement, IMP *outOriginal)')
     assert 'class_addMethod' in hook and 'method_setImplementation' in hook

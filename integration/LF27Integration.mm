@@ -13,8 +13,45 @@
 using namespace LF27ABI;
 
 @protocol LF27PrivateInitializers
-- (instancetype)initWithIdentifier:(NSString *)identifier contentProvider:(id)provider;
+- (instancetype)initWithIdentifier:(id)identifier contentProvider:(id)provider;
+- (instancetype)initWithClientIdentifier:(NSString *)clientIdentifier elementIdentifier:(NSString *)elementIdentifier;
 - (instancetype)initWithURL:(NSURL *)url;
+@end
+
+// Conforming SAElementIdentifying identifier passed to SBSystemApertureProvidedContentElement.
+@interface LF27ElementIdentifier : NSObject <NSCopying>
+@property(nonatomic,copy,readonly) NSString *clientIdentifier;
+@property(nonatomic,copy,readonly) NSString *elementIdentifier;
+- (instancetype)initWithClientIdentifier:(NSString *)clientIdentifier elementIdentifier:(NSString *)elementIdentifier;
+@end
+
+@implementation LF27ElementIdentifier
++ (void)initialize {
+    if (self == [LF27ElementIdentifier class]) {
+        Protocol *p = NSProtocolFromString(@"SAElementIdentifying");
+        if (p) class_addProtocol(self, p);
+    }
+}
+- (instancetype)initWithClientIdentifier:(NSString *)clientIdentifier elementIdentifier:(NSString *)elementIdentifier {
+    if ((self = [super init])) {
+        _clientIdentifier = [clientIdentifier copy] ?: @"com.apple.springboard";
+        _elementIdentifier = [elementIdentifier copy] ?: @"com.ning.liquidflashlight27.activity";
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }
+- (BOOL)isEqual:(id)other {
+    if (self == other) return YES;
+    if (!other) return NO;
+    id c = get(other, "clientIdentifier");
+    id e = get(other, "elementIdentifier");
+    return [c isKindOfClass:NSString.class] && [e isKindOfClass:NSString.class] &&
+        [_clientIdentifier isEqualToString:c] && [_elementIdentifier isEqualToString:e];
+}
+- (NSUInteger)hash { return _clientIdentifier.hash ^ _elementIdentifier.hash; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<LF27ElementIdentifier %@/%@>", _clientIdentifier, _elementIdentifier];
+}
 @end
 
 @class LF27ActivityManager;
@@ -33,6 +70,7 @@ using namespace LF27ABI;
 @property(nonatomic) BOOL settingLayout;
 @property(nonatomic) BOOL observesPanel;
 @property(nonatomic) BOOL hostSuppressed;
+@property(nonatomic) long long lastLoggedMode;
 - (void)requestExpanded:(BOOL)expanded;
 - (void)alert;
 - (void)layoutInContainer:(UIView *)container;
@@ -90,6 +128,9 @@ static void (*gOriginalStockLevel)(id, SEL, unsigned long long);
 
 // Forward declarations for all static helpers (ISO C99/C++ strict order).
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra);
+static void LF27RecordException(NSString *stage, NSException *e);
+static id LF27MakeIdentifier(void);
+static LF27HookMsgFn LF27TryHookMsgLib(const char *path);
 static LF27HookMsgFn LF27FindHookMessageEx(void);
 static bool LF27HookObjCMethod(Class cls, SEL sel, IMP replacement, IMP *outOriginal);
 static void LF27HardwareSetter(id self, SEL cmd, float level);
@@ -137,7 +178,7 @@ static CFStringRef const gStateDomain = CFSTR("com.ning.liquidflashlight27.integ
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra) {
     @try {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.2";
+        d[@"version"] = @"0.1.3";
         d[@"stage"] = stage ?: @"unknown";
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
@@ -159,6 +200,25 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingPrettyPrinted error:nil];
         if (json) [json writeToFile:@"/var/mobile/Library/Caches/lf27-state.json" atomically:YES];
     } @catch (...) {}
+}
+
+static void LF27RecordException(NSString *stage, NSException *e) {
+    NSString *msg = [NSString stringWithFormat:@"%@: %@", e.name ?: @"NSException", e.reason ?: @""];
+    NSArray<NSString *> *stack = e.callStackSymbols;
+    NSArray<NSString *> *top = stack.count > 6 ? [stack subarrayWithRange:NSMakeRange(0, 6)] : (stack ?: @[]);
+    LF27WriteDiag(stage ?: @"exception", msg, @{@"stack": top});
+    NSLog(@"[LF27] Caught exception at %@: %@", stage, msg);
+}
+
+static id LF27MakeIdentifier(void) {
+    NSString *client = @"com.apple.springboard";
+    NSString *elem = @"com.ning.liquidflashlight27.activity";
+    Class sysCls = NSClassFromString(@"SAElementIdentification");
+    if (sysCls && method(sysCls, sel_registerName("initWithClientIdentifier:elementIdentifier:"), "@", {"@", "@"})) {
+        id obj = [(id<LF27PrivateInitializers>)[sysCls alloc] initWithClientIdentifier:client elementIdentifier:elem];
+        if (obj && get(obj, "elementIdentifier") && get(obj, "clientIdentifier")) return obj;
+    }
+    return [[LF27ElementIdentifier alloc] initWithClientIdentifier:client elementIdentifier:elem];
 }
 
 static LF27HookMsgFn LF27TryHookMsgLib(const char *path) {
@@ -214,7 +274,6 @@ static bool LF27HookObjCMethod(Class cls, SEL sel, IMP replacement, IMP *outOrig
         msHook(cls, sel, replacement, outOriginal);
         if (*outOriginal) return true;
     }
-    // Pure ObjC runtime fallback: never mutate a superclass IMP directly.
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) return false;
     IMP orig = method_getImplementation(m);
@@ -277,12 +336,14 @@ static bool LF27SuppressApp(id self, SEL cmd, NSString *bundle) {
 }
 
 static void LF27SetSuppressed(id self, SEL cmd, bool suppressed) {
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    if (m) ((void(*)(id, SEL, bool))method_getImplementation(m))(self, cmd, suppressed);
-    LF27ElementState *state = LF27State(self);
-    state.hostSuppressed = suppressed;
-    if (suppressed) [state.manager flushTorchState];
-    [state.manager requestRefresh];
+    @try {
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        if (m) ((void(*)(id, SEL, bool))method_getImplementation(m))(self, cmd, suppressed);
+        LF27ElementState *state = LF27State(self);
+        state.hostSuppressed = suppressed;
+        if (suppressed) [state.manager flushTorchState];
+        [state.manager requestRefresh];
+    } @catch (NSException *e) { LF27RecordException(@"setSuppressed", e); }
 }
 
 static bool LF27ActiveRegistration(void) { return boolean(gManager.registration, "isValid"); }
@@ -295,9 +356,18 @@ static void LF27AlertInvalidate(LF27ElementState *state, NSString *reason) {
 
 static id LF27ActivityHost(id self, SEL) { return LF27State(self).activityHost; }
 static void LF27SetActivityHost(id self, SEL, id host) {
-    LF27ElementState *s = LF27State(self);
-    s.activityHost = host;
-    if (host && s.manager.wasOn) [s alert];
+    @try {
+        LF27ElementState *s = LF27State(self);
+        s.activityHost = host;
+        if (host && s.manager.wasOn && !s.alertAssertion) {
+            __weak LF27ElementState *weakState = s;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LF27ElementState *strong = weakState;
+                if (strong && strong.activityHost && !strong.alertAssertion && strong.manager.wasOn && LF27ActiveRegistration())
+                    [strong alert];
+            });
+        }
+    } @catch (NSException *e) { LF27RecordException(@"setActivityHost", e); }
 }
 static id LF27GestureHost(id self, SEL) { return LF27State(self).gestureHandler; }
 static void LF27SetGestureHost(id self, SEL, id host) { LF27State(self).gestureHandler = host; }
@@ -306,64 +376,79 @@ static id LF27CustomView(id self, SEL) { return LF27State(self).panel.view; }
 static id LF27ClientIdentifier(id, SEL) { return @"com.apple.springboard"; }
 static long long LF27CustomLayout(id, SEL) { return 0; }
 static long long LF27LayoutOptions(id, SEL) { return 2; }
-static bool LF27InhibitGesture(id self, SEL) { return LF27State(self).panel.isExpanded; }
+static bool LF27InhibitGesture(id self, SEL) { return integer(self, "layoutMode") == 3 || LF27State(self).panel.isExpanded; }
 
 static void LF27SetLayoutMode(id self, SEL cmd, long long mode, long long reason) {
-    LF27ElementState *s = LF27State(self);
-    if (mode != 3) { [s.manager captureTorchState]; [s.manager flushTorchState]; }
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    if (m) ((void(*)(id, SEL, long long, long long))method_getImplementation(m))(self, cmd, mode, reason);
-    if (!s) return;
-    s.settingLayout = YES;
-    if (s.panel.expanded != (mode == 3)) [s.panel setExpanded:mode == 3];
-    s.settingLayout = NO;
-    if (mode != 3) LF27AlertInvalidate(s, @"LF27 host collapsed");
-    LF27Layout(self, s.container);
-    if (mode != 3 && !s.manager.wasOn) [s.manager dropElement:@"LF27 off and collapsed"];
+    @try {
+        LF27ElementState *s = LF27State(self);
+        if (mode != 3) { [s.manager captureTorchState]; [s.manager flushTorchState]; }
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        if (m) ((void(*)(id, SEL, long long, long long))method_getImplementation(m))(self, cmd, mode, reason);
+        if (!s) return;
+        s.settingLayout = YES;
+        if (s.panel.expanded != (mode == 3)) [s.panel setExpanded:mode == 3];
+        s.settingLayout = NO;
+        if (mode != 3) LF27AlertInvalidate(s, @"LF27 host collapsed");
+        LF27Layout(self, s.container);
+        if (mode != 3 && !s.manager.wasOn) [s.manager dropElement:@"LF27 off and collapsed"];
+    } @catch (NSException *e) { LF27RecordException(@"setLayoutMode", e); }
 }
 
 static void LF27Layout(id element, UIView *container) {
     if (![container isKindOfClass:UIView.class]) return;
-    LF27ElementState *state = LF27State(element);
-    [state layoutInContainer:container];
-    [state.manager captureTorchState];
+    @try {
+        LF27ElementState *state = LF27State(element);
+        [state layoutInContainer:container];
+        [state.manager captureTorchState];
+    } @catch (NSException *e) { LF27RecordException(@"layout", e); }
 }
 
 static void LF27DidLayout(id self, SEL cmd, UIView *container) {
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    if (m) ((void(*)(id, SEL, id))method_getImplementation(m))(self, cmd, container);
-    LF27Layout(self, container);
+    @try {
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        if (m) ((void(*)(id, SEL, id))method_getImplementation(m))(self, cmd, container);
+        LF27Layout(self, container);
+    } @catch (NSException *e) { LF27RecordException(@"didLayout", e); }
 }
 
 static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator) {
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    if (m) ((void(*)(id, SEL, CGSize, id, id))method_getImplementation(m))(self, cmd, size, container, coordinator);
-    LF27Layout(self, container);
-    if ([coordinator conformsToProtocol:@protocol(UIViewControllerTransitionCoordinator)]) {
-        __weak id weakElement = self; __weak UIView *weakContainer = container;
-        [(id<UIViewControllerTransitionCoordinator>)coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-            (void)context; LF27Layout(weakElement, weakContainer);
-        } completion:nil];
-    }
+    @try {
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        if (m) ((void(*)(id, SEL, CGSize, id, id))method_getImplementation(m))(self, cmd, size, container, coordinator);
+        LF27Layout(self, container);
+        if ([coordinator conformsToProtocol:@protocol(UIViewControllerTransitionCoordinator)]) {
+            __weak id weakElement = self; __weak UIView *weakContainer = container;
+            [(id<UIViewControllerTransitionCoordinator>)coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                (void)context; LF27Layout(weakElement, weakContainer);
+            } completion:nil];
+        }
+    } @catch (NSException *e) { LF27RecordException(@"willTransition", e); }
 }
 
 static NSDirectionalEdgeInsets LF27Outsets(id self, SEL cmd, long long mode, NSDirectionalEdgeInsets suggested, NSDirectionalEdgeInsets maximum) {
-    LF27ElementState *s = LF27State(self);
-    id host = get(self, "layoutHost");
-    if (mode == 3 && object(host, "edgeOutsetsForSize:", @encode(NSDirectionalEdgeInsets), {@encode(CGSize)})) {
-        CGSize size = s.panel.preferredContentSize;
-        if (std::isfinite(size.width) && std::isfinite(size.height) && size.width > 0 && size.height > 0)
-            return ((NSDirectionalEdgeInsets(*)(id, SEL, CGSize))objc_msgSend)(host, sel_registerName("edgeOutsetsForSize:"), size);
-    }
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    if (m) return ((NSDirectionalEdgeInsets(*)(id, SEL, long long, NSDirectionalEdgeInsets, NSDirectionalEdgeInsets))method_getImplementation(m))(self, cmd, mode, suggested, maximum);
+    @try {
+        LF27ElementState *s = LF27State(self);
+        id host = get(self, "layoutHost");
+        if (mode == 3 && object(host, "edgeOutsetsForSize:", @encode(NSDirectionalEdgeInsets), {@encode(CGSize)})) {
+            CGSize size = s.panel.preferredContentSize;
+            if (std::isfinite(size.width) && std::isfinite(size.height) && size.width > 0 && size.height > 0)
+                return ((NSDirectionalEdgeInsets(*)(id, SEL, CGSize))objc_msgSend)(host, sel_registerName("edgeOutsetsForSize:"), size);
+        }
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        if (m) return ((NSDirectionalEdgeInsets(*)(id, SEL, long long, NSDirectionalEdgeInsets, NSDirectionalEdgeInsets))method_getImplementation(m))(self, cmd, mode, suggested, maximum);
+    } @catch (NSException *e) { LF27RecordException(@"outsets", e); }
     return suggested;
 }
 
 static bool LF27Concentric(id self, SEL cmd, id view, long long mode) {
-    if (view == LF27State(self).panel.view) return false;
-    Method m = class_getInstanceMethod(gElementBase, cmd);
-    return m ? ((bool(*)(id, SEL, id, long long))method_getImplementation(m))(self, cmd, view, mode) : false;
+    @try {
+        if (view == LF27State(self).panel.view) return false;
+        Method m = class_getInstanceMethod(gElementBase, cmd);
+        return m ? ((bool(*)(id, SEL, id, long long))method_getImplementation(m))(self, cmd, view, mode) : false;
+    } @catch (NSException *e) {
+        LF27RecordException(@"concentric", e);
+        return false;
+    }
 }
 
 static bool LF27CreateElementClass(NSString **outError) {
@@ -442,8 +527,6 @@ static bool LF27CreateElementClass(NSString **outError) {
     if (method(gElementBase, sel_registerName("isProvidedViewConcentric:inLayoutMode:"), "B", {"@", "q"}))
         overrideBase("isProvidedViewConcentric:inLayoutMode:", (IMP)LF27Concentric);
 
-    // Attach SystemAperture protocols when present in runtime metadata; never fail
-    // if a stripped ObjC protocol symbol is absent from NSProtocolFromString.
     for (NSString *name in @[@"SAActivityBehavior", @"SBSystemApertureGestureCustomizing", @"SBSystemApertureContextProviding", @"SBSystemApertureLayoutCustomizing", @"SBSystemApertureSuppressible"]) {
         Protocol *p = NSProtocolFromString(name);
         if (p) class_addProtocol(cls, p);
@@ -459,46 +542,60 @@ static bool LF27CreateElementClass(NSString **outError) {
 }
 
 @implementation LF27ElementState
+- (instancetype)init {
+    if ((self = [super init])) {
+        _lastLoggedMode = -1;
+    }
+    return self;
+}
+
 - (void)requestExpanded:(BOOL)expanded {
     if (!self.element) return;
-    if (!expanded) LF27AlertInvalidate(self, @"LF27 close requested");
-    setInteger(self.element, "setPreferredLayoutMode:", expanded ? 3 : 2);
-    id host = get(self.element, "layoutHost");
-    set(host, "preferredLayoutModeDidInvalidateForLayoutSpecifier:", self.element);
-    if (expanded) {
-        set(self.gestureHandler, "elementRequestsCancellingResizeGesture:", self.element);
-    } else if (!self.manager.wasOn) {
-        [self.manager dropElement:@"LF27 dismissed while off"];
-    }
+    @try {
+        if (!expanded) LF27AlertInvalidate(self, @"LF27 close requested");
+        setInteger(self.element, "setPreferredLayoutMode:", expanded ? 3 : 2);
+        id host = get(self.element, "layoutHost");
+        set(host, "preferredLayoutModeDidInvalidateForLayoutSpecifier:", self.element);
+        if (expanded) {
+            set(self.gestureHandler, "elementRequestsCancellingResizeGesture:", self.element);
+        } else if (!self.manager.wasOn) {
+            [self.manager dropElement:@"LF27 dismissed while off"];
+        }
+    } @catch (NSException *e) { LF27RecordException(@"requestExpanded", e); }
 }
 
 - (void)alert {
-    LF27AlertInvalidate(self, @"LF27 replace alert");
-    id host = self.activityHost;
-    if (object(host, "alertWithReason:implicitlyDismissable:", "@", {"@", "B"}))
-        self.alertAssertion = ((id(*)(id, SEL, id, bool))objc_msgSend)(host, sel_registerName("alertWithReason:implicitlyDismissable:"), @"LF27 system torch on", true);
-    else if (object(host, "alertWithReason:", "@", {"@"}))
-        self.alertAssertion = ((id(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("alertWithReason:"), @"LF27 system torch on");
-    id token = self.alertAssertion;
-    if (token && object(token, "addInvalidationBlock:", "v", {"@?"})) {
-        __weak LF27ElementState *weakSelf = self; __weak id weakToken = token;
-        void (^block)(id, NSString *) = ^(id assertion, NSString *reason) {
-            (void)assertion; (void)reason; id expected = weakToken;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                LF27ElementState *s = weakSelf;
-                if (s && expected && s.alertAssertion == expected) {
-                    s.alertAssertion = nil;
-                    [s requestExpanded:NO];
-                }
-            });
-        };
-        ((void(*)(id, SEL, id))objc_msgSend)(token, sel_registerName("addInvalidationBlock:"), block);
-    }
-    [self requestExpanded:YES];
+    @try {
+        LF27AlertInvalidate(self, @"LF27 replace alert");
+        id host = self.activityHost;
+        if (object(host, "alertWithReason:implicitlyDismissable:", "@", {"@", "B"}))
+            self.alertAssertion = ((id(*)(id, SEL, id, bool))objc_msgSend)(host, sel_registerName("alertWithReason:implicitlyDismissable:"), @"LF27 system torch on", true);
+        else if (object(host, "alertWithReason:", "@", {"@"}))
+            self.alertAssertion = ((id(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("alertWithReason:"), @"LF27 system torch on");
+        id token = self.alertAssertion;
+        if (token && object(token, "addInvalidationBlock:", "v", {"@?"})) {
+            __weak LF27ElementState *weakSelf = self; __weak id weakToken = token;
+            void (^block)(id, NSString *) = ^(id assertion, NSString *reason) {
+                (void)assertion; (void)reason; id expected = weakToken;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    LF27ElementState *s = weakSelf;
+                    if (s && expected && s.alertAssertion == expected) {
+                        s.alertAssertion = nil;
+                        [s requestExpanded:NO];
+                    }
+                });
+            };
+            ((void(*)(id, SEL, id))objc_msgSend)(token, sel_registerName("addInvalidationBlock:"), block);
+        }
+        [self requestExpanded:YES];
+    } @catch (NSException *e) { LF27RecordException(@"alert", e); }
 }
 
 - (void)tap:(UITapGestureRecognizer *)tap {
-    if (tap.state == UIGestureRecognizerStateRecognized) [self requestExpanded:!self.panel.isExpanded];
+    if (tap.state == UIGestureRecognizerStateRecognized) {
+        if (!self.panel.isExpanded) [self alert];
+        else [self requestExpanded:NO];
+    }
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)obj change:(NSDictionary *)change context:(void *)context {
@@ -508,66 +605,84 @@ static bool LF27CreateElementClass(NSString **outError) {
         return;
     }
     if (self.settingLayout) return;
-    if ([key isEqualToString:@"expanded"] && !self.panel.expanded && integer(self.element, "layoutMode") == 3)
-        [self requestExpanded:NO];
-    id host = get(self.element, "layoutHost");
-    set(host, "preferredEdgeOutsetsDidInvalidateForLayoutSpecifier:", self.element);
-    [self.container setNeedsLayout];
+    @try {
+        if ([key isEqualToString:@"expanded"] && !self.panel.expanded && integer(self.element, "layoutMode") == 3)
+            [self requestExpanded:NO];
+        id host = get(self.element, "layoutHost");
+        set(host, "preferredEdgeOutsetsDidInvalidateForLayoutSpecifier:", self.element);
+        [self.container setNeedsLayout];
+    } @catch (NSException *e) { LF27RecordException(@"panelKVO", e); }
 }
 
 - (void)layoutInContainer:(UIView *)container {
-    self.container = container;
-    BOOL expanded = integer(self.element, "layoutMode") == 3;
-    UIView *panel = self.panel.view;
-    if (panel.superview != container) { [panel removeFromSuperview]; [container addSubview:panel]; }
-    CGSize desired = self.panel.preferredContentSize;
-    CGRect bounds = container.bounds;
-    if (!std::isfinite(desired.width) || !std::isfinite(desired.height) || desired.width <= 0 || desired.height <= 0 ||
-        !std::isfinite(bounds.origin.x) || !std::isfinite(bounds.origin.y) ||
-        !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height) ||
-        bounds.size.width <= 0 || bounds.size.height <= 0) {
-        panel.hidden = YES; panel.userInteractionEnabled = NO; return;
-    }
-    BOOL displayAllowed = !container.window || container.window.screen == UIScreen.mainScreen;
-    if (!displayAllowed) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
-    BOOL suppressed = LF27ElementSuppressed(self.element) || !displayAllowed;
-    CGSize size = CGSizeMake(MIN(desired.width, CGRectGetWidth(bounds)), MIN(desired.height, CGRectGetHeight(bounds)));
-    panel.frame = CGRectMake(CGRectGetMidX(bounds) - size.width / 2, CGRectGetMidY(bounds) - size.height / 2, size.width, size.height);
-    panel.hidden = !expanded || !self.panel.isReady || suppressed;
-    panel.userInteractionEnabled = expanded && self.panel.isReady && !suppressed;
-    UIView *leading = get(self.element, "leadingView"), *trailing = get(self.element, "trailingView");
-    leading.alpha = expanded ? 0 : 1; trailing.alpha = expanded ? 0 : 1;
-    leading.userInteractionEnabled = !expanded; trailing.userInteractionEnabled = !expanded;
-    if (expanded) [container bringSubviewToFront:panel];
+    @try {
+        self.container = container;
+        long long mode = integer(self.element, "layoutMode");
+        BOOL expanded = mode == 3;
+        UIView *panel = self.panel.view;
+        if (!panel) return;
+        if (panel.superview != container) { [panel removeFromSuperview]; [container addSubview:panel]; }
+        CGSize desired = self.panel.preferredContentSize;
+        CGRect bounds = container.bounds;
+        if (!std::isfinite(desired.width) || !std::isfinite(desired.height) || desired.width <= 0 || desired.height <= 0 ||
+            !std::isfinite(bounds.origin.x) || !std::isfinite(bounds.origin.y) ||
+            !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height) ||
+            bounds.size.width <= 0 || bounds.size.height <= 0) {
+            panel.hidden = YES; panel.userInteractionEnabled = NO; return;
+        }
+        BOOL displayAllowed = !container.window || container.window.screen == UIScreen.mainScreen;
+        if (!displayAllowed) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
+        BOOL suppressed = LF27ElementSuppressed(self.element) || !displayAllowed;
+        CGSize size = CGSizeMake(MIN(desired.width, CGRectGetWidth(bounds)), MIN(desired.height, CGRectGetHeight(bounds)));
+        panel.frame = CGRectMake(CGRectGetMidX(bounds) - size.width / 2, CGRectGetMidY(bounds) - size.height / 2, size.width, size.height);
+        panel.hidden = !expanded || !self.panel.isReady || suppressed;
+        panel.userInteractionEnabled = expanded && self.panel.isReady && !suppressed;
+        UIView *leading = get(self.element, "leadingView"), *trailing = get(self.element, "trailingView");
+        leading.alpha = expanded ? 0 : 1; trailing.alpha = expanded ? 0 : 1;
+        leading.userInteractionEnabled = !expanded; trailing.userInteractionEnabled = !expanded;
+        if (expanded) [container bringSubviewToFront:panel];
 
-    id provider = get(self.element, "viewProvider");
-    id host = get(self.element, "layoutHost");
-    const char *region = "sensorRegionObstructingViewProvider:inContentView:";
-    const char *alternate = "sensorRegionInContentView:fromViewProvider:";
-    if ((!object(host, region, @encode(CGRect), {"@", "@"}) && !object(host, alternate, @encode(CGRect), {"@", "@"})) ||
-        !object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"})) {
-        id aperture = get(UIApplication.sharedApplication, "systemApertureControllerForMainDisplay");
-        host = ivarObject(aperture, "_systemApertureViewController");
-    }
-    BOOL reverse = !object(host, region, @encode(CGRect), {"@", "@"});
-    if (reverse) region = alternate;
-    BOOL query = object(host, region, @encode(CGRect), {"@", "@"});
-    BOOL visible = expanded && query && object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"}) &&
-        ((bool(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderShouldMakeSensorShadowVisible:"), provider);
-    CGRect obstruction = CGRectZero;
-    if (visible) obstruction = ((CGRect(*)(id, SEL, id, id))objc_msgSend)(host, sel_registerName(region), reverse ? panel : provider, reverse ? provider : panel);
-    if (visible && (CGRectIsNull(obstruction) || CGRectIsInfinite(obstruction) || CGRectIsEmpty(obstruction) ||
-        !std::isfinite(obstruction.origin.x) || !std::isfinite(obstruction.origin.y) ||
-        !std::isfinite(obstruction.size.width) || !std::isfinite(obstruction.size.height))) visible = NO;
-    [self.panel setSensorShadowApertureFrame:obstruction visible:visible];
-    if (!self.panel.isReady) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
-    if (visible && object(host, "viewProviderSensorShadowOpacityFactor:", "d", {"@"})) {
-        double factor = ((double(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderSensorShadowOpacityFactor:"), provider);
-        if (std::isfinite(factor))
-            for (CALayer *layer in panel.layer.sublayers)
-                if ([layer isKindOfClass:NSClassFromString(@"CAPortalLayer")])
-                    layer.opacity = (float)fmax(0, fmin(1, factor));
-    }
+        if (mode != self.lastLoggedMode) {
+            self.lastLoggedMode = mode;
+            LF27WriteDiag(@"layout", expanded ? @"expanded-panel-visible" : @"compact-mode", @{
+                @"layoutMode": @(mode),
+                @"panelHidden": @(panel.hidden),
+                @"containerW": @(CGRectGetWidth(bounds)),
+                @"containerH": @(CGRectGetHeight(bounds)),
+                @"panelW": @(size.width),
+                @"panelH": @(size.height),
+            });
+        }
+
+        id provider = get(self.element, "viewProvider");
+        id host = get(self.element, "layoutHost");
+        const char *region = "sensorRegionObstructingViewProvider:inContentView:";
+        const char *alternate = "sensorRegionInContentView:fromViewProvider:";
+        if ((!object(host, region, @encode(CGRect), {"@", "@"}) && !object(host, alternate, @encode(CGRect), {"@", "@"})) ||
+            !object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"})) {
+            id aperture = get(UIApplication.sharedApplication, "systemApertureControllerForMainDisplay");
+            host = ivarObject(aperture, "_systemApertureViewController");
+        }
+        BOOL reverse = !object(host, region, @encode(CGRect), {"@", "@"});
+        if (reverse) region = alternate;
+        BOOL query = provider != nil && object(host, region, @encode(CGRect), {"@", "@"});
+        BOOL visible = expanded && query && object(host, "viewProviderShouldMakeSensorShadowVisible:", "B", {"@"}) &&
+            ((bool(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderShouldMakeSensorShadowVisible:"), provider);
+        CGRect obstruction = CGRectZero;
+        if (visible) obstruction = ((CGRect(*)(id, SEL, id, id))objc_msgSend)(host, sel_registerName(region), reverse ? panel : provider, reverse ? provider : panel);
+        if (visible && (CGRectIsNull(obstruction) || CGRectIsInfinite(obstruction) || CGRectIsEmpty(obstruction) ||
+            !std::isfinite(obstruction.origin.x) || !std::isfinite(obstruction.origin.y) ||
+            !std::isfinite(obstruction.size.width) || !std::isfinite(obstruction.size.height))) visible = NO;
+        [self.panel setSensorShadowApertureFrame:obstruction visible:visible];
+        if (!self.panel.isReady) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
+        if (visible && provider && object(host, "viewProviderSensorShadowOpacityFactor:", "d", {"@"})) {
+            double factor = ((double(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderSensorShadowOpacityFactor:"), provider);
+            if (std::isfinite(factor))
+                for (CALayer *layer in panel.layer.sublayers)
+                    if ([layer isKindOfClass:NSClassFromString(@"CAPortalLayer")])
+                        layer.opacity = (float)fmax(0, fmin(1, factor));
+        }
+    } @catch (NSException *e) { LF27RecordException(@"layoutInContainer", e); }
 }
 
 - (void)dealloc {
@@ -581,18 +696,23 @@ static bool LF27CreateElementClass(NSString **outError) {
 @end
 
 static id LF27CAProvider(NSBundle *bundle, NSString *name) {
-    Class cls = NSClassFromString(@"SBUISystemApertureCAPackageContentProvider");
-    if (!method(cls, sel_registerName("initWithURL:"), "@", {"@"}) ||
-        !method(cls, sel_registerName("setIntrinsicPackageSize:"), "v", {@encode(CGSize)}) ||
-        !method(cls, sel_registerName("setState:animated:"), "B", {"@", "B"}) ||
-        !method(cls, sel_registerName("providedView"), "@", {})) return nil;
-    NSURL *url = [bundle URLForResource:name withExtension:@"ca"];
-    if (!url) return nil;
-    id provider = [(id<LF27PrivateInitializers>)[cls alloc] initWithURL:url];
-    if (!provider) return nil;
-    ((void(*)(id, SEL, CGSize))objc_msgSend)(provider, sel_registerName("setIntrinsicPackageSize:"), CGSizeMake(110.0 / 3.0, 110.0 / 3.0));
-    if (![get(provider, "providedView") isKindOfClass:UIView.class]) return nil;
-    return provider;
+    @try {
+        Class cls = NSClassFromString(@"SBUISystemApertureCAPackageContentProvider");
+        if (!method(cls, sel_registerName("initWithURL:"), "@", {"@"}) ||
+            !method(cls, sel_registerName("setIntrinsicPackageSize:"), "v", {@encode(CGSize)}) ||
+            !method(cls, sel_registerName("setState:animated:"), "B", {"@", "B"}) ||
+            !method(cls, sel_registerName("providedView"), "@", {})) return nil;
+        NSURL *url = [bundle URLForResource:name withExtension:@"ca"];
+        if (!url) return nil;
+        id provider = [(id<LF27PrivateInitializers>)[cls alloc] initWithURL:url];
+        if (!provider) return nil;
+        ((void(*)(id, SEL, CGSize))objc_msgSend)(provider, sel_registerName("setIntrinsicPackageSize:"), CGSizeMake(110.0 / 3.0, 110.0 / 3.0));
+        if (![get(provider, "providedView") isKindOfClass:UIView.class]) return nil;
+        return provider;
+    } @catch (NSException *e) {
+        LF27RecordException(@"caProvider", e);
+        return nil;
+    }
 }
 
 static void LF27UpdateCA(id provider, NSString *state) {
@@ -619,7 +739,6 @@ static id LF27MainWindowScene(void) {
 
 static id LF27ApertureController(void) {
     id app = UIApplication.sharedApplication;
-    // Direct main-display SystemAperture controller query first (does not depend on private _windowScene).
     id controller = get(app, "systemApertureControllerForMainDisplay");
     if (object(controller, "registerElement:", "@", {"@"})) return controller;
     id scene = LF27MainWindowScene();
@@ -701,54 +820,57 @@ static id LF27ApertureController(void) {
 
 - (void)start {
     if (self.started || self.terminating) return;
-    Class cls = NSClassFromString(@"SBUIFlashlightController");
-    self.torch = get(cls, "sharedInstance");
-    BOOL valid = object(self.torch, "level", "Q") && object(self.torch, "isAvailable", "B") &&
-        object(self.torch, "isOverheated", "B") && object(self.torch, "_setFlashlightLevel:", "v", {"f"}) &&
-        object(self.torch, "turnFlashlightOnForReason:", "v", {"@"}) && object(self.torch, "turnFlashlightOffForReason:", "v", {"@"}) &&
-        object(self.torch, "addObserver:", "v", {"@"}) && object(self.torch, "removeObserver:", "v", {"@"});
-    id hardware = ivarObject(self.torch, "_flashlight");
-    valid = valid && object(hardware, "flashlightLevel", "f");
-    id aperture = LF27ApertureController();
-    NSString *elemError = nil;
-    BOOL elemOK = LF27CreateElementClass(&elemError);
-    if (!valid || !aperture || !elemOK) {
-        NSString *why = !valid ? @"SBUIFlashlightController/_flashlight ABI unavailable"
-                      : !aperture ? @"systemApertureControllerForMainDisplay not ready yet"
-                      : (elemError ?: @"element class creation failed");
-        if (++self.retries <= 30) {
-            LF27WriteDiag(@"start-retry", why, @{@"retries": @(self.retries)});
-            __weak LF27ActivityManager *weakSelf = self;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [weakSelf start]; });
-        } else {
-            LF27WriteDiag(@"start-failed", why, @{@"retries": @(self.retries)});
-            NSLog(@"[LF27] Integration disabled: %@", why);
-        }
-        return;
-    }
-    NSString *hookError = nil;
-    if (!LF27InstallHooks(&hookError)) {
-        LF27WriteDiag(@"hooks-failed", hookError ?: @"hook installation failed", nil);
-        NSLog(@"[LF27] Integration disabled: %@", hookError);
-        return;
-    }
-    self.started = YES;
-    self.writesEnabled = YES;
-    LF27TorchBridgeConfigureBrightness(LF27BrightnessSet, LF27BrightnessRead, (__bridge void *)self);
-    set(self.torch, "addObserver:", self);
-    self.observedFlashlight = hardware;
     @try {
-        [hardware addObserver:self forKeyPath:@"flashlightLevel" options:0 context:&gHardwareKVO];
-        self.observingHardware = YES;
-    } @catch (NSException *exception) {
-        NSLog(@"[LF27] Hardware KVO unavailable: %@; setter and SBUI observer remain active", exception.name);
+        Class cls = NSClassFromString(@"SBUIFlashlightController");
+        self.torch = get(cls, "sharedInstance");
+        BOOL valid = object(self.torch, "level", "Q") && object(self.torch, "isAvailable", "B") &&
+            object(self.torch, "isOverheated", "B") && object(self.torch, "_setFlashlightLevel:", "v", {"f"}) &&
+            object(self.torch, "turnFlashlightOnForReason:", "v", {"@"}) && object(self.torch, "turnFlashlightOffForReason:", "v", {"@"}) &&
+            object(self.torch, "addObserver:", "v", {"@"}) && object(self.torch, "removeObserver:", "v", {"@"});
+        id hardware = ivarObject(self.torch, "_flashlight");
+        valid = valid && object(hardware, "flashlightLevel", "f");
+        id aperture = LF27ApertureController();
+        NSString *elemError = nil;
+        BOOL elemOK = LF27CreateElementClass(&elemError);
+        if (!valid || !aperture || !elemOK) {
+            NSString *why = !valid ? @"SBUIFlashlightController/_flashlight ABI unavailable"
+                          : !aperture ? @"systemApertureControllerForMainDisplay not ready yet"
+                          : (elemError ?: @"element class creation failed");
+            if (++self.retries <= 30) {
+                LF27WriteDiag(@"start-retry", why, @{@"retries": @(self.retries)});
+                __weak LF27ActivityManager *weakSelf = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [weakSelf start]; });
+            } else {
+                LF27WriteDiag(@"start-failed", why, @{@"retries": @(self.retries)});
+                NSLog(@"[LF27] Integration disabled: %@", why);
+            }
+            return;
+        }
+        NSString *hookError = nil;
+        if (!LF27InstallHooks(&hookError)) {
+            LF27WriteDiag(@"hooks-failed", hookError ?: @"hook installation failed", nil);
+            NSLog(@"[LF27] Integration disabled: %@", hookError);
+            return;
+        }
+        self.started = YES;
+        self.writesEnabled = YES;
+        LF27TorchBridgeConfigureBrightness(LF27BrightnessSet, LF27BrightnessRead, (__bridge void *)self);
+        set(self.torch, "addObserver:", self);
+        self.observedFlashlight = hardware;
+        @try {
+            [hardware addObserver:self forKeyPath:@"flashlightLevel" options:0 context:&gHardwareKVO];
+            self.observingHardware = YES;
+        } @catch (NSException *exception) {
+            NSLog(@"[LF27] Hardware KVO unavailable: %@; setter and SBUI observer remain active", exception.name);
+        }
+        LF27PublishBeamWidth(self.width, false);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
+            LF27BackendChanged, CFSTR(LF27_STATUS_CHANNEL), nullptr, CFNotificationSuspensionBehaviorDeliverImmediately);
+        LF27WriteDiag(@"started", @"SpringBoard integration active", nil);
+        [self refresh];
+    } @catch (NSException *e) {
+        LF27RecordException(@"start-exception", e);
     }
-    // Best-effort initial beam channel state; failure must NOT disable brightness/UI writes.
-    LF27PublishBeamWidth(self.width, false);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
-        LF27BackendChanged, CFSTR(LF27_STATUS_CHANNEL), nullptr, CFNotificationSuspensionBehaviorDeliverImmediately);
-    LF27WriteDiag(@"started", @"SpringBoard integration active", nil);
-    [self refresh];
 }
 
 - (bool)readBrightness:(double *)value {
@@ -801,189 +923,207 @@ static id LF27ApertureController(void) {
 - (void)refresh {
     if (!self.started || self.refreshing || self.terminating) return;
     self.refreshing = YES;
-    double brightness = 0;
-    BOOL available = boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated");
-    BOOL readable = [self readBrightness:&brightness];
-    unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
-    BOOL on = readable ? brightness > 0 : level != 0;
-    if (readable) LF27TorchBridgeBrightnessDidChange(brightness);
-    BOOL rising = readable && on && !self.wasOn;
-    BOOL falling = readable && !on && self.wasOn;
-    if (readable) self.wasOn = on;
-    if (rising) { self.presentationSuppressed = NO; _recovery.newOnCycle(); }
-    if (on || falling) self.powerOnDeadline = 0;
-    if (falling) [self flushTorchState];
+    @try {
+        double brightness = 0;
+        BOOL available = boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated");
+        BOOL readable = [self readBrightness:&brightness];
+        unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
+        BOOL on = readable ? brightness > 0 : level != 0;
+        if (readable) LF27TorchBridgeBrightnessDidChange(brightness);
+        BOOL rising = readable && on && !self.wasOn;
+        BOOL falling = readable && !on && self.wasOn;
+        if (readable) self.wasOn = on;
+        if (rising) { self.presentationSuppressed = NO; _recovery.newOnCycle(); }
+        if (on || falling) self.powerOnDeadline = 0;
+        if (falling) [self flushTorchState];
 
-    // Backend ISP status is tracked independently; UI presentation never blocks on it.
-    LF27BackendStatus admission = {};
-    BOOL backendBound = LF27ReadBackendStatus(&admission) && (admission.flags & LF27StatusBound) && admission.error == LF27ErrorNone;
-    self.backendWasBound = backendBound;
-    BOOL displayReady = LF27ApertureController() != nil;
-    if (self.state && !self.state.panel.isReady) self.presentationSuppressed = YES;
-    BOOL admitted = LF27Policy::canPresent(available, readable, self.writesEnabled, self.presentationSuppressed) && displayReady;
-    if (!admitted && self.element) {
-        self.presentationSuppressed = YES;
-        [self dropElement:@"LF27 unavailable, non-main host or rejected panel"];
-    }
-    if (!on) [self disableCoverage];
-    BOOL newRegistration = NO;
-    if (admitted && on && !self.element) {
-        LF27PanelController *panel = [[LF27PanelController alloc] initWithResourceBundle:self.bundle];
-        [panel loadViewIfNeeded];
-        id leading = panel.isReady ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
-        id trailing = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-Expanded-D83") : nil;
-        id minimal = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
-        Class cpClass = NSClassFromString(@"SBUISystemApertureContentProvider");
-        if (panel.isReady && leading && trailing &&
-            method(cpClass, sel_registerName("setLeadingContentViewProvider:"), "v", {"@"}) &&
-            method(cpClass, sel_registerName("setTrailingContentViewProvider:"), "v", {"@"})) {
-            id cp = [[cpClass alloc] init];
-            set(cp, "setLeadingContentViewProvider:", leading);
-            set(cp, "setTrailingContentViewProvider:", trailing);
-            set(cp, "setMinimalContentViewProvider:", minimal ?: leading);
-            id element = [(id<LF27PrivateInitializers>)[gElementClass alloc] initWithIdentifier:@"com.ning.liquidflashlight27.activity" contentProvider:cp];
-            LF27ElementState *state = [LF27ElementState new];
-            state.element = element; state.manager = self;
-            state.panel = panel; state.leading = leading; state.trailing = trailing; state.minimal = minimal;
-            panel.delegate = self;
-            objc_setAssociatedObject(element, &gStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            setInteger(element, "setMinimumSupportedLayoutMode:", 1);
-            setInteger(element, "setMaximumSupportedLayoutMode:", 3);
-            setInteger(element, "setPreferredLayoutMode:", 2);
-            [panel setExpanded:NO];
-            [panel addObserver:state forKeyPath:@"preferredContentSize" options:0 context:&gPanelKVO];
-            [panel addObserver:state forKeyPath:@"expanded" options:0 context:&gPanelKVO];
-            state.observesPanel = YES;
-            NSMutableArray *providers = [NSMutableArray arrayWithObjects:leading, trailing, nil];
-            if (minimal) [providers addObject:minimal];
-            for (id p in providers) {
-                UIView *view = get(p, "providedView");
-                view.userInteractionEnabled = YES;
-                [view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:state action:@selector(tap:)]];
-            }
-            self.state = state;
-            self.element = element;
-            id host = LF27ApertureController();
-            self.registration = ((id(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("registerElement:"), element);
-            newRegistration = LF27ActiveRegistration();
-            if (!newRegistration) {
-                self.presentationSuppressed = YES;
-                LF27WriteDiag(@"register-rejected", @"registerElement: returned invalid assertion", nil);
-                [self dropElement:@"LF27 host rejected registration"];
+        LF27BackendStatus admission = {};
+        BOOL backendBound = LF27ReadBackendStatus(&admission) && (admission.flags & LF27StatusBound) && admission.error == LF27ErrorNone;
+        self.backendWasBound = backendBound;
+        BOOL displayReady = LF27ApertureController() != nil;
+        if (self.state && !self.state.panel.isReady) self.presentationSuppressed = YES;
+        BOOL admitted = LF27Policy::canPresent(available, readable, self.writesEnabled, self.presentationSuppressed) && displayReady;
+        if (!admitted && self.element) {
+            self.presentationSuppressed = YES;
+            [self dropElement:@"LF27 unavailable, non-main host or rejected panel"];
+        }
+        if (!on) [self disableCoverage];
+        BOOL newRegistration = NO;
+        if (admitted && on && !self.element) {
+            LF27PanelController *panel = [[LF27PanelController alloc] initWithResourceBundle:self.bundle];
+            [panel loadViewIfNeeded];
+            id leading = panel.isReady ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
+            id trailing = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-Expanded-D83") : nil;
+            id minimal = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
+            Class cpClass = NSClassFromString(@"SBUISystemApertureContentProvider");
+            if (panel.isReady && leading && trailing &&
+                method(cpClass, sel_registerName("setLeadingContentViewProvider:"), "v", {"@"}) &&
+                method(cpClass, sel_registerName("setTrailingContentViewProvider:"), "v", {"@"})) {
+                id cp = [[cpClass alloc] init];
+                set(cp, "setLeadingContentViewProvider:", leading);
+                set(cp, "setTrailingContentViewProvider:", trailing);
+                set(cp, "setMinimalContentViewProvider:", minimal ?: leading);
+                // Must pass an SAElementIdentifying object (not NSString) to initWithIdentifier:contentProvider:.
+                id identifier = LF27MakeIdentifier();
+                id element = [(id<LF27PrivateInitializers>)[gElementClass alloc] initWithIdentifier:identifier contentProvider:cp];
+                if (!element) {
+                    self.presentationSuppressed = YES;
+                    LF27WriteDiag(@"element-init-nil", @"initWithIdentifier:contentProvider: returned nil", nil);
+                } else {
+                    LF27ElementState *state = [LF27ElementState new];
+                    state.element = element; state.manager = self;
+                    state.panel = panel; state.leading = leading; state.trailing = trailing; state.minimal = minimal;
+                    panel.delegate = self;
+                    objc_setAssociatedObject(element, &gStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    setInteger(element, "setMinimumSupportedLayoutMode:", 1);
+                    setInteger(element, "setMaximumSupportedLayoutMode:", 3);
+                    setInteger(element, "setPreferredLayoutMode:", 3);
+                    [panel setExpanded:NO];
+                    [panel addObserver:state forKeyPath:@"preferredContentSize" options:0 context:&gPanelKVO];
+                    [panel addObserver:state forKeyPath:@"expanded" options:0 context:&gPanelKVO];
+                    state.observesPanel = YES;
+                    NSMutableArray *providers = [NSMutableArray arrayWithObjects:leading, trailing, nil];
+                    if (minimal) [providers addObject:minimal];
+                    for (id p in providers) {
+                        UIView *view = get(p, "providedView");
+                        view.userInteractionEnabled = YES;
+                        [view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:state action:@selector(tap:)]];
+                    }
+                    self.state = state;
+                    self.element = element;
+                    id host = LF27ApertureController();
+                    self.registration = ((id(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("registerElement:"), element);
+                    newRegistration = LF27ActiveRegistration();
+                    if (!newRegistration) {
+                        self.presentationSuppressed = YES;
+                        LF27WriteDiag(@"register-rejected", @"registerElement: returned invalid assertion", nil);
+                        [self dropElement:@"LF27 host rejected registration"];
+                    } else {
+                        LF27WriteDiag(@"registered", @"Custom 27.3 Dynamic Island element registered", @{@"brightness": @(brightness), @"width": @(self.width)});
+                        if (object(self.registration, "addInvalidationBlock:", "v", {"@?"})) {
+                            __weak LF27ActivityManager *weakSelf = self; __weak id weakRegistration = self.registration;
+                            void (^block)(id, NSString *) = ^(id assertion, NSString *reason) {
+                                (void)assertion; (void)reason; id expected = weakRegistration;
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    LF27ActivityManager *s = weakSelf;
+                                    if (s && expected && s.registration == expected) {
+                                        s.presentationSuppressed = YES;
+                                        [s dropElement:@"LF27 host invalidated activity"];
+                                    }
+                                });
+                            };
+                            ((void(*)(id, SEL, id))objc_msgSend)(self.registration, sel_registerName("addInvalidationBlock:"), block);
+                        }
+                    }
+                }
             } else {
-                LF27WriteDiag(@"registered", @"Custom 27.3 Dynamic Island element registered", @{@"brightness": @(brightness), @"width": @(self.width)});
-                if (object(self.registration, "addInvalidationBlock:", "v", {"@?"})) {
-                    __weak LF27ActivityManager *weakSelf = self; __weak id weakRegistration = self.registration;
-                    void (^block)(id, NSString *) = ^(id assertion, NSString *reason) {
-                        (void)assertion; (void)reason; id expected = weakRegistration;
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            LF27ActivityManager *s = weakSelf;
-                            if (s && expected && s.registration == expected) {
-                                s.presentationSuppressed = YES;
-                                [s dropElement:@"LF27 host invalidated activity"];
-                            }
-                        });
-                    };
-                    ((void(*)(id, SEL, id))objc_msgSend)(self.registration, sel_registerName("addInvalidationBlock:"), block);
+                self.presentationSuppressed = YES;
+                NSString *reason = panel.failureReason.localizedDescription
+                    ?: (!leading ? @"leading CA provider nil" : !trailing ? @"trailing CA provider nil" : @"SBUISystemApertureContentProvider ABI mismatch");
+                LF27WriteDiag(@"panel-create-failed", reason, nil);
+                NSLog(@"[LF27] Native panel/CA provider refused; preserving stock activity: %@", reason);
+            }
+        }
+        if (self.state) {
+            BOOL suppressed = LF27ElementSuppressed(self.element);
+            [self.state.panel updateIntensity:brightness width:self.width on:on available:available && readable && !suppressed];
+            NSString *caState = !available ? @"unavailable" : on ? @"ON" : @"OFF";
+            LF27UpdateCA(self.state.leading, caState);
+            LF27UpdateCA(self.state.trailing, caState);
+            if (self.state.minimal) LF27UpdateCA(self.state.minimal, caState);
+            if (suppressed) {
+                [self disableCoverage];
+            } else if (on && LF27ActiveRegistration() && !self.coveragePublished) {
+                if (LF27PublishBeamWidth(self.width, true)) {
+                    self.coveragePublished = YES;
+                    if (backendBound) [self setBrightness:brightness];
                 }
             }
-        } else {
-            self.presentationSuppressed = YES;
-            NSString *reason = panel.failureReason.localizedDescription
-                ?: (!leading ? @"leading CA provider nil" : !trailing ? @"trailing CA provider nil" : @"SBUISystemApertureContentProvider ABI mismatch");
-            LF27WriteDiag(@"panel-create-failed", reason, nil);
-            NSLog(@"[LF27] Native panel/CA provider refused; preserving stock activity: %@", reason);
+            if ((rising || newRegistration) && !suppressed && !self.state.alertAssertion) [self.state alert];
+            [self captureTorchState];
+            if (!on && !self.state.panel.expanded) [self dropElement:@"LF27 torch off"];
         }
+        [self suppressStockIfReplaced];
+    } @catch (NSException *e) {
+        self.presentationSuppressed = YES;
+        LF27RecordException(@"refresh-exception", e);
+        [self dropElement:@"LF27 exception fail-safe"];
+    } @finally {
+        self.refreshing = NO;
     }
-    if (self.state) {
-        BOOL suppressed = LF27ElementSuppressed(self.element);
-        [self.state.panel updateIntensity:brightness width:self.width on:on available:available && readable && !suppressed];
-        NSString *caState = !available ? @"unavailable" : on ? @"ON" : @"OFF";
-        LF27UpdateCA(self.state.leading, caState);
-        LF27UpdateCA(self.state.trailing, caState);
-        if (self.state.minimal) LF27UpdateCA(self.state.minimal, caState);
-        if (suppressed) {
-            [self disableCoverage];
-        } else if (on && LF27ActiveRegistration() && !self.coveragePublished) {
-            if (LF27PublishBeamWidth(self.width, true)) {
-                self.coveragePublished = YES;
-                if (backendBound) [self setBrightness:brightness];
-            }
-        }
-        if ((rising || newRegistration) && !suppressed && !self.state.alertAssertion) [self.state alert];
-        [self captureTorchState];
-        if (!on && !self.state.panel.expanded) [self dropElement:@"LF27 torch off"];
-    }
-    [self suppressStockIfReplaced];
-    self.refreshing = NO;
 }
 
 - (void)panelRequestedIntensity:(double)intensity width:(double)width {
-    if (!self.started || self.terminating || !std::isfinite(intensity) || !std::isfinite(width) ||
-        intensity < 0 || intensity > 1 || width < 0 || width > 1) return;
-    if (intensity <= 0) { [self panelRequestedPower:NO]; return; }
-    if (!self.writesEnabled || !LF27ActiveRegistration() || !self.state.panel.isReady ||
-        LF27ElementSuppressed(self.element) || !LF27ApertureController() ||
-        !boolean(self.torch, "isAvailable") || boolean(self.torch, "isOverheated")) return;
-    if (!self.wasOn && NSProcessInfo.processInfo.systemUptime > self.powerOnDeadline) return;
-    [self captureTorchState];
-    id alert = self.state.alertAssertion;
-    if (object(alert, "resetAutomaticInvalidationTimer", "v"))
-        ((void(*)(id, SEL))objc_msgSend)(alert, sel_registerName("resetAutomaticInvalidationTimer"));
-    if (LF27PublishBeamWidth(width, true)) self.coveragePublished = YES;
-    // Always forward continuous brightness to SBUI; beam width is picked up by ISP backend when bound.
-    if (!LF27SetTorchBrightness(intensity)) {
-        self.writesEnabled = NO;
-        [self dropElement:@"LF27 continuous setter unavailable"];
-        return;
-    }
-    self.width = width;
-    [self requestRefresh];
+    @try {
+        if (!self.started || self.terminating || !std::isfinite(intensity) || !std::isfinite(width) ||
+            intensity < 0 || intensity > 1 || width < 0 || width > 1) return;
+        if (intensity <= 0) { [self panelRequestedPower:NO]; return; }
+        if (!self.writesEnabled || !LF27ActiveRegistration() || !self.state.panel.isReady ||
+            LF27ElementSuppressed(self.element) || !LF27ApertureController() ||
+            !boolean(self.torch, "isAvailable") || boolean(self.torch, "isOverheated")) return;
+        if (!self.wasOn && NSProcessInfo.processInfo.systemUptime > self.powerOnDeadline) return;
+        [self captureTorchState];
+        id alert = self.state.alertAssertion;
+        if (object(alert, "resetAutomaticInvalidationTimer", "v"))
+            ((void(*)(id, SEL))objc_msgSend)(alert, sel_registerName("resetAutomaticInvalidationTimer"));
+        if (LF27PublishBeamWidth(width, true)) self.coveragePublished = YES;
+        if (!LF27SetTorchBrightness(intensity)) {
+            self.writesEnabled = NO;
+            [self dropElement:@"LF27 continuous setter unavailable"];
+            return;
+        }
+        self.width = width;
+        [self requestRefresh];
+    } @catch (NSException *e) { LF27RecordException(@"panelRequestedIntensity", e); }
 }
 
 - (void)panelRequestedPower:(BOOL)on {
-    if (!self.started || self.terminating) return;
-    if (!on) {
-        [self captureTorchState]; [self flushTorchState]; self.powerOnDeadline = 0;
-        if (LF27PublishBeamWidth(self.width, false)) self.coveragePublished = NO;
-        set(self.torch, "turnFlashlightOffForReason:", @"LiquidFlashlight27 native panel");
+    @try {
+        if (!self.started || self.terminating) return;
+        if (!on) {
+            [self captureTorchState]; [self flushTorchState]; self.powerOnDeadline = 0;
+            if (LF27PublishBeamWidth(self.width, false)) self.coveragePublished = NO;
+            set(self.torch, "turnFlashlightOffForReason:", @"LiquidFlashlight27 native panel");
+            [self requestRefresh];
+            return;
+        }
+        if (!self.writesEnabled || !LF27ActiveRegistration() || !self.state.panel.isReady ||
+            LF27ElementSuppressed(self.element) || !LF27ApertureController() ||
+            !boolean(self.torch, "isAvailable") || boolean(self.torch, "isOverheated")) return;
+        if (LF27PublishBeamWidth(self.width, true)) self.coveragePublished = YES;
+        self.powerOnDeadline = NSProcessInfo.processInfo.systemUptime + 0.5;
+        set(self.torch, "turnFlashlightOnForReason:", @"LiquidFlashlight27 native panel");
+        if (!LF27SetTorchBrightness(self.savedIntensity)) {
+            self.writesEnabled = NO;
+            [self dropElement:@"LF27 power-on setter rejected"];
+        }
         [self requestRefresh];
-        return;
-    }
-    if (!self.writesEnabled || !LF27ActiveRegistration() || !self.state.panel.isReady ||
-        LF27ElementSuppressed(self.element) || !LF27ApertureController() ||
-        !boolean(self.torch, "isAvailable") || boolean(self.torch, "isOverheated")) return;
-    if (LF27PublishBeamWidth(self.width, true)) self.coveragePublished = YES;
-    self.powerOnDeadline = NSProcessInfo.processInfo.systemUptime + 0.5;
-    set(self.torch, "turnFlashlightOnForReason:", @"LiquidFlashlight27 native panel");
-    if (!LF27SetTorchBrightness(self.savedIntensity)) {
-        self.writesEnabled = NO;
-        [self dropElement:@"LF27 power-on setter rejected"];
-    }
-    [self requestRefresh];
+    } @catch (NSException *e) { LF27RecordException(@"panelRequestedPower", e); }
 }
 
 - (void)dropElement:(NSString *)reason {
-    id old = self.registration; self.registration = nil;
-    LF27ElementState *state = self.state; self.state = nil;
-    state.settingLayout = YES;
-    LF27AlertInvalidate(state, reason);
-    [state.panel setExpanded:NO];
-    [state.panel.view removeFromSuperview];
-    state.panel.delegate = nil;
-    invalidate(old, reason);
-    self.element = nil;
-    if (old) LF27WriteDiag(@"dropped", reason, nil);
-    id stock = self.stockManager;
-    if (old && stock && gOriginalStockLevel && object(self.torch, "level", "Q")) {
-        unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
-        gOriginalStockLevel(stock, sel_registerName("flashlightLevelDidChange:"), level);
-    }
-    if (!self.terminating && self.started) {
-        double actual = 0;
-        if (LF27PublishBeamWidth(self.width, false) && [self readBrightness:&actual] && actual > 0)
-            [self setBrightness:actual];
-    }
+    @try {
+        id old = self.registration; self.registration = nil;
+        LF27ElementState *state = self.state; self.state = nil;
+        state.settingLayout = YES;
+        LF27AlertInvalidate(state, reason);
+        [state.panel setExpanded:NO];
+        [state.panel.view removeFromSuperview];
+        state.panel.delegate = nil;
+        invalidate(old, reason);
+        self.element = nil;
+        if (old) LF27WriteDiag(@"dropped", reason, nil);
+        id stock = self.stockManager;
+        if (old && stock && gOriginalStockLevel && object(self.torch, "level", "Q")) {
+            unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
+            gOriginalStockLevel(stock, sel_registerName("flashlightLevelDidChange:"), level);
+        }
+        if (!self.terminating && self.started) {
+            double actual = 0;
+            if (LF27PublishBeamWidth(self.width, false) && [self readBrightness:&actual] && actual > 0)
+                [self setBrightness:actual];
+        }
+    } @catch (NSException *e) { LF27RecordException(@"dropElement", e); }
 }
 
 - (void)suppressStockIfReplaced {
