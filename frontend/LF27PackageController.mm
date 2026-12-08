@@ -68,6 +68,7 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     BOOL _rootStatePrimed, _touchingCached, _showingMaxCached;
     BOOL _hasAppliedGeometry;
     double _lastAppliedIntensity, _lastAppliedWidth;
+    double _lastWidthForGeom, _lastIntensityForDimmer;
     BOOL _sensorVisibleCached;
     CGRect _sensorFrameCached;
     NSString *_rootState;
@@ -271,38 +272,48 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         }
     }
 
+    BOOL firstApply = !_hasAppliedGeometry;
+    BOOL widthChanged = firstApply || fabs(width - _lastWidthForGeom) >= 1e-4;
+    BOOL intensityChanged = firstApply || fabs(intensity - _lastIntensityForDimmer) >= 1e-4;
     LF27::Beam b = LF27::beam(p);
     LF27::Indicator d = LF27::indicator(p);
     auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     @try {
-        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a), zero dictionary lookups.
-        _wideRainbowLayer.affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
-        _wideRainbowLayer.opacity = b.rainbowOpacity;
-        _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
-        _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
-        _straightBeamLayer.opacity = b.straightOpacity;
-        _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
-        _rainLLayer.opacity = b.rainOpacity;
-        _rainRLayer.opacity = b.rainOpacity;
-        _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-        _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-        _spreadDimmerLayer.opacity = b.beamDimmer;
-        _straightDimmerLayer.opacity = b.beamDimmer;
-        _rainLDimmerLayer.opacity = b.rainDimmer;
-        _rainRDimmerLayer.opacity = b.rainDimmer;
-        _flashlightImageLayer.opacity = b.flashlightOpacity;
-        _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
-        _middleGlowDimmerLayer.opacity = b.middleDimmer;
-        _arcCropLeft.affineTransform = rotation(d.leftDegrees);
-        _arcCropRight.affineTransform = rotation(d.rightDegrees);
+        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a), zero dictionary lookups;
+        // skip pure-width layers during vertical brightness drags and pure-intensity dimmers during width drags.
+        if (widthChanged) {
+            _wideRainbowLayer.affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
+            _wideRainbowLayer.opacity = b.rainbowOpacity;
+            _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
+            _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
+            _straightBeamLayer.opacity = b.straightOpacity;
+            _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
+            _rainLLayer.opacity = b.rainOpacity;
+            _rainRLayer.opacity = b.rainOpacity;
+            _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+            _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+            _arcCropLeft.affineTransform = rotation(d.leftDegrees);
+            _arcCropRight.affineTransform = rotation(d.rightDegrees);
+            _tickLayer.position = CGPointMake(19, d.tickY);
+            _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
+            _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
+            _lastWidthForGeom = width;
+        }
+        if (intensityChanged) {
+            _spreadDimmerLayer.opacity = b.beamDimmer;
+            _straightDimmerLayer.opacity = b.beamDimmer;
+            _rainLDimmerLayer.opacity = b.rainDimmer;
+            _rainRDimmerLayer.opacity = b.rainDimmer;
+            _flashlightImageLayer.opacity = b.flashlightOpacity;
+            _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
+            _middleGlowDimmerLayer.opacity = b.middleDimmer;
+            _lastIntensityForDimmer = intensity;
+        }
         _glyphHolderLayer.affineTransform = rotation(d.holderDegrees);
         _circleLayer.bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
         _circleLayer.cornerRadius = d.circleSize * .5;
-        _tickLayer.position = CGPointMake(19, d.tickY);
-        _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
-        _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
         _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
         _hasAppliedGeometry = YES;
         _lastAppliedIntensity = intensity;

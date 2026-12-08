@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -62,8 +63,8 @@ using namespace LF27ABI;
 @property(nonatomic,weak) LF27ActivityManager *manager;
 @property(nonatomic,strong) LF27PanelController *panel;
 @property(nonatomic,strong) id leading;
-@property(nonatomic,strong) id trailing;
 @property(nonatomic,strong) id minimal;
+@property(nonatomic,copy) NSString *lastCAState;
 @property(nonatomic,weak) id activityHost;
 @property(nonatomic,weak) id gestureHandler;
 @property(nonatomic,weak) UIView *container;
@@ -83,7 +84,6 @@ using namespace LF27ABI;
 @property(nonatomic) CGRect lastShadowBounds;
 @property(nonatomic) BOOL lastSensorShadowVisible;
 @property(nonatomic,weak) UIView *cachedLeadingView;
-@property(nonatomic,weak) UIView *cachedTrailingView;
 @property(nonatomic) BOOL sensorHostResolved;
 @property(nonatomic,weak) id sensorHost;
 @property(nonatomic,weak) id sensorProvider;
@@ -106,7 +106,7 @@ using namespace LF27ABI;
     LF27Policy::Recovery _recovery;
 }
 @property(nonatomic,strong) NSTimer *persistenceTimer;
-@property(nonatomic) BOOL coveragePublished;
+@property(atomic) BOOL coveragePublished;
 @property(nonatomic) BOOL backendWasBound;
 @property(nonatomic) CFAbsoluteTime powerOnDeadline;
 @property(nonatomic,strong) NSBundle *bundle;
@@ -116,6 +116,7 @@ using namespace LF27ABI;
 @property(nonatomic,strong) id element;
 @property(nonatomic,strong) LF27ElementState *state;
 @property(nonatomic,weak) id stockManager;
+@property(nonatomic) BOOL stockPreempted;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL refreshing;
 @property(nonatomic) BOOL pendingRefresh;
@@ -142,9 +143,11 @@ using namespace LF27ABI;
 - (void)requestRefresh;
 - (void)stop;
 - (void)suppressStockIfReplaced;
+- (void)restoreStockActivityIfNeeded;
 - (bool)readBrightness:(double *)value;
 - (bool)setBrightness:(double)value;
 - (void)applyHardwareIntensity:(double)intensity width:(double)width;
+- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width;
 - (void)dropElement:(NSString *)reason;
 - (void)captureTorchState;
 - (void)flushTorchState;
@@ -172,8 +175,21 @@ static bool (*gOriginalAVCCollapse)(id, SEL);
 static void (*gOriginalAVCHandleResizePan)(id, SEL, id);
 static id (*gOriginalAVCPropertyUpdateBlocks)(id, SEL, id, id, id, id, bool, __autoreleasing id *, __autoreleasing id *);
 static dispatch_queue_t gBgQueue;
+static dispatch_queue_t gHWFallbackQueue;
+static __weak id gCachedApertureController;
+static __weak dispatch_queue_t gCachedTorchQueue;
+static pthread_mutex_t gHWStateMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool gHWWorkerActive;
+static bool gHWPendingValid;
+static bool gHWPendingNeedBeam;
+static double gHWPendingIntensity;
+static double gHWPendingWidth;
+static double gHWLastCommittedWidth = -1.0;
+static uint64_t gHWGeneration;
 static bool gDescHasBounds;
 static bool gPropHookInstalled;
+static bool gInStockLevel;
+static bool gHWAsyncSetterSupported;
 static bool gLF27ElementActive;
 static bool gLF27ExpandedActive;
 static int gLF27SpringWindowMode;
@@ -201,7 +217,6 @@ static SEL gSelIsValid;
 static SEL gSelIsSuppressed;
 static SEL gSelCancelResize;
 static SEL gSelLeadingView;
-static SEL gSelTrailingView;
 static SEL gSelResetAlertTimer;
 static SEL gSelLayoutHost;
 static SEL gSelOutsetsDidInvalidate;
@@ -210,6 +225,19 @@ static SEL gSelEdgeOutsetsForSize;
 static SEL gSelSetFlashlightLevel;
 static SEL gSelIsAvailable;
 static SEL gSelIsOverheated;
+static SEL gSelTorchLevel;
+static SEL gSelHWFlashlightLevel;
+static SEL gSelHWSetFlashlightLevel;
+static SEL gSelSetCAState;
+static SEL gSelNoRetarget;
+static SEL gSelDecompGeom;
+static SEL gSelSensorShadowVisible;
+static SEL gSelSensorShadowOpacity;
+static bool gUIViewSupportsNoRetarget;
+static bool gUIViewSupportsDecompGeom;
+static Class gCAPortalLayerClass;
+static Ivar gIvarTorchFlashlight;
+static Class gHWFlashlightClass;
 
 // iOS 27.3 customLayout == 4 (TallRect) continuous corner radius (214/3 ~= 71.33pt vs iOS 17 default 44pt)
 // and calibrated elastic pop-out spring parameters (damping 0.62 -> ~8.4% single crisp overshoot & smooth settle).
@@ -224,6 +252,8 @@ static NSString * const kLF27ElementID = @"com.ning.liquidflashlight27.activity"
 
 // Forward declarations for all static helpers (ISO C99/C++ strict order).
 static dispatch_queue_t LF27BackgroundQueue(void);
+static dispatch_queue_t LF27HWQueue(void);
+static void LF27CancelPendingHWWrites(void);
 static void LF27InitHotSelectors(void);
 static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra);
 static void LF27RecordException(NSString *stage, NSException *e);
@@ -306,6 +336,24 @@ static dispatch_queue_t LF27BackgroundQueue(void) {
     return gBgQueue;
 }
 
+static dispatch_queue_t LF27HWQueue(void) {
+    static dispatch_once_t hwOnce;
+    dispatch_once(&hwOnce, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+        gHWFallbackQueue = dispatch_queue_create("com.ning.liquidflashlight27.hw", attr);
+    });
+    return gHWFallbackQueue;
+}
+
+static void LF27CancelPendingHWWrites(void) {
+    pthread_mutex_lock(&gHWStateMutex);
+    ++gHWGeneration;
+    gHWPendingValid = false;
+    gHWPendingNeedBeam = false;
+    gHWLastCommittedWidth = -1.0;
+    pthread_mutex_unlock(&gHWStateMutex);
+}
+
 static void LF27InitHotSelectors(void) {
     static dispatch_once_t selOnce;
     dispatch_once(&selOnce, ^{
@@ -318,7 +366,6 @@ static void LF27InitHotSelectors(void) {
         gSelIsSuppressed = sel_registerName("isSuppressed");
         gSelCancelResize = sel_registerName("elementRequestsCancellingResizeGesture:");
         gSelLeadingView = sel_registerName("leadingView");
-        gSelTrailingView = sel_registerName("trailingView");
         gSelResetAlertTimer = sel_registerName("resetAutomaticInvalidationTimer");
         gSelLayoutHost = sel_registerName("layoutHost");
         gSelOutsetsDidInvalidate = sel_registerName("preferredEdgeOutsetsDidInvalidateForLayoutSpecifier:");
@@ -327,6 +374,17 @@ static void LF27InitHotSelectors(void) {
         gSelSetFlashlightLevel = sel_registerName("_setFlashlightLevel:");
         gSelIsAvailable = sel_registerName("isAvailable");
         gSelIsOverheated = sel_registerName("isOverheated");
+        gSelTorchLevel = sel_registerName("level");
+        gSelHWFlashlightLevel = sel_registerName("flashlightLevel");
+        gSelHWSetFlashlightLevel = sel_registerName("setFlashlightLevel:withError:");
+        gSelSetCAState = sel_registerName("setState:animated:");
+        gSelNoRetarget = sel_registerName("_performWithoutRetargetingAnimations:");
+        gSelDecompGeom = sel_registerName("_modifyAnimationsByDecomposingGeometricTypes:animations:");
+        gSelSensorShadowVisible = sel_registerName("viewProviderShouldMakeSensorShadowVisible:");
+        gSelSensorShadowOpacity = sel_registerName("viewProviderSensorShadowOpacityFactor:");
+        gUIViewSupportsNoRetarget = object(UIView.class, "_performWithoutRetargetingAnimations:", "v", {"@?"});
+        gUIViewSupportsDecompGeom = object(UIView.class, "_modifyAnimationsByDecomposingGeometricTypes:animations:", "v", {"B", "@?"});
+        gCAPortalLayerClass = NSClassFromString(@"CAPortalLayer");
     });
 }
 
@@ -334,7 +392,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.7";
+        d[@"version"] = @"0.1.8";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -1038,9 +1096,8 @@ static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container,
                 panel.alpha = 0.0;
                 panel.hidden = !s.panel.isReady || !s.panel.available;
             };
-            SEL noRetarget = sel_registerName("_performWithoutRetargetingAnimations:");
-            if (object(UIView.class, "_performWithoutRetargetingAnimations:", "v", {"@?"})) {
-                ((void(*)(id, SEL, id))objc_msgSend)(UIView.class, noRetarget, setupBlock);
+            if (gUIViewSupportsNoRetarget && gSelNoRetarget) {
+                ((void(*)(id, SEL, id))objc_msgSend)(UIView.class, gSelNoRetarget, setupBlock);
             } else {
                 [UIView performWithoutAnimation:setupBlock];
             }
@@ -1064,9 +1121,8 @@ static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container,
                 };
                 // Exact iOS 27.3 contentProviderWillTransitionToSize: (0x22aa59c90):
                 // decompose geometric animation types so CA State 0 <-> State 1 syncs with container spring.
-                SEL decompSel = sel_registerName("_modifyAnimationsByDecomposingGeometricTypes:animations:");
-                if (object(UIView.class, "_modifyAnimationsByDecomposingGeometricTypes:animations:", "v", {"B", "@?"})) {
-                    ((void(*)(id, SEL, bool, id))objc_msgSend)(UIView.class, decompSel, true, layoutBlock);
+                if (gUIViewSupportsDecompGeom && gSelDecompGeom) {
+                    ((void(*)(id, SEL, bool, id))objc_msgSend)(UIView.class, gSelDecompGeom, true, layoutBlock);
                 } else {
                     layoutBlock();
                 }
@@ -1076,7 +1132,9 @@ static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container,
                 if (!st || st.transitionToken != token) return;
                 st.transitioning = NO;
                 LF27Layout(weakElement, weakContainer);
-                if (expanding) {
+                static bool sLoggedExpanded = false;
+                if (expanding && !sLoggedExpanded) {
+                    sLoggedExpanded = true;
                     LF27WriteDiag(@"expanded", @"Dynamic Island expanded transition completed", nil);
                 }
                 if (st.currentLayoutMode != 3 && !st.manager.wasOn && st.manager.state == st) {
@@ -1325,11 +1383,11 @@ static bool LF27CreateElementClass(NSString **outError) {
         if ([key isEqualToString:@"preferredContentSize"]) {
             CGSize cur = self.panel.preferredContentSize;
             BOOL interacting = self.panel.isInteracting;
-            CGFloat minDelta = interacting ? 2.0 : 0.5;
+            CGFloat minDelta = interacting ? 3.0 : 0.5;
             if (fabs(cur.width - self.lastPreferredSize.width) < minDelta &&
                 fabs(cur.height - self.lastPreferredSize.height) < minDelta) return;
             CFAbsoluteTime now = NSProcessInfo.processInfo.systemUptime;
-            if (interacting && (now - self.lastOutsetInvalidateTime) < 0.033) return;
+            if (interacting && (now - self.lastOutsetInvalidateTime) < 0.050) return;
             self.lastPreferredSize = cur;
             self.lastOutsetInvalidateTime = now;
         }
@@ -1353,16 +1411,12 @@ static bool LF27CreateElementClass(NSString **outError) {
         panel.frame = CGRectMake(cx - desired.width * 0.5, cy - desired.height * 0.5, desired.width, desired.height);
     }
     UIView *leading = self.cachedLeadingView ?: (gSelLeadingView && [self.element respondsToSelector:gSelLeadingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLeadingView) : nil);
-    UIView *trailing = self.cachedTrailingView ?: (gSelTrailingView && [self.element respondsToSelector:gSelTrailingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelTrailingView) : nil);
     if ([leading isKindOfClass:UIView.class]) self.cachedLeadingView = leading;
-    if ([trailing isKindOfClass:UIView.class]) self.cachedTrailingView = trailing;
 
     BOOL suppressed = LF27ElementSuppressed(self.element);
     BOOL canShow = expanding && self.panel.isReady && self.panel.available && !suppressed;
     self.cachedLeadingView.alpha = expanding ? 0.0 : 1.0;
-    self.cachedTrailingView.alpha = expanding ? 0.0 : 1.0;
     self.cachedLeadingView.userInteractionEnabled = !expanding;
-    self.cachedTrailingView.userInteractionEnabled = !expanding;
     panel.hidden = !self.panel.isReady || !self.panel.available || suppressed;
     panel.alpha = canShow ? 1.0 : 0.0;
     panel.userInteractionEnabled = canShow;
@@ -1406,9 +1460,7 @@ static bool LF27CreateElementClass(NSString **outError) {
             panel.center = targetCenter;
 
         UIView *leading = self.cachedLeadingView ?: (gSelLeadingView && [self.element respondsToSelector:gSelLeadingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLeadingView) : nil);
-        UIView *trailing = self.cachedTrailingView ?: (gSelTrailingView && [self.element respondsToSelector:gSelTrailingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelTrailingView) : nil);
         if ([leading isKindOfClass:UIView.class]) self.cachedLeadingView = leading;
-        if ([trailing isKindOfClass:UIView.class]) self.cachedTrailingView = trailing;
 
         if (!self.transitioning) {
             BOOL canShow = expanded && self.panel.isReady && self.panel.available && !suppressed;
@@ -1421,9 +1473,7 @@ static bool LF27CreateElementClass(NSString **outError) {
             panel.alpha = canShow ? 1.0 : 0.0;
             panel.userInteractionEnabled = canShow;
             self.cachedLeadingView.alpha = expanded ? 0.0 : 1.0;
-            self.cachedTrailingView.alpha = expanded ? 0.0 : 1.0;
             self.cachedLeadingView.userInteractionEnabled = !expanded;
-            self.cachedTrailingView.userInteractionEnabled = !expanded;
         }
 
         if (!expanded) {
@@ -1462,8 +1512,8 @@ static bool LF27CreateElementClass(NSString **outError) {
 
         id host = self.sensorHost;
         id provider = self.sensorProvider;
-        BOOL visible = host && provider && self.sensorRegionSel && self.sensorShadowVisibleSupported &&
-            ((bool(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderShouldMakeSensorShadowVisible:"), provider);
+        BOOL visible = host && provider && self.sensorRegionSel && self.sensorShadowVisibleSupported && gSelSensorShadowVisible &&
+            ((bool(*)(id, SEL, id))objc_msgSend)(host, gSelSensorShadowVisible, provider);
         CGRect obstruction = CGRectZero;
         if (visible) {
             obstruction = ((CGRect(*)(id, SEL, id, id))objc_msgSend)(
@@ -1475,11 +1525,11 @@ static bool LF27CreateElementClass(NSString **outError) {
         self.lastSensorShadowVisible = visible;
         [self.panel setSensorShadowApertureFrame:obstruction visible:visible];
         if (!self.panel.isReady) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
-        if (visible && self.sensorShadowOpacitySupported) {
-            double factor = ((double(*)(id, SEL, id))objc_msgSend)(host, sel_registerName("viewProviderSensorShadowOpacityFactor:"), provider);
-            if (std::isfinite(factor))
+        if (visible && self.sensorShadowOpacitySupported && gSelSensorShadowOpacity) {
+            double factor = ((double(*)(id, SEL, id))objc_msgSend)(host, gSelSensorShadowOpacity, provider);
+            if (std::isfinite(factor) && gCAPortalLayerClass)
                 for (CALayer *layer in panel.layer.sublayers)
-                    if ([layer isKindOfClass:NSClassFromString(@"CAPortalLayer")])
+                    if ([layer isKindOfClass:gCAPortalLayerClass])
                         layer.opacity = (float)fmax(0, fmin(1, factor));
         }
     } @catch (NSException *e) { LF27RecordException(@"layoutInContainer", e); }
@@ -1516,8 +1566,9 @@ static id LF27CAProvider(NSBundle *bundle, NSString *name) {
 }
 
 static void LF27UpdateCA(id provider, NSString *state) {
-    if (object(provider, "setState:animated:", "B", {"@", "B"}))
-        ((bool(*)(id, SEL, id, bool))objc_msgSend)(provider, sel_registerName("setState:animated:"), state, true);
+    if (!provider || !state) return;
+    if (gSelSetCAState && [provider respondsToSelector:gSelSetCAState])
+        ((bool(*)(id, SEL, id, bool))objc_msgSend)(provider, gSelSetCAState, state, true);
 }
 
 static id LF27MainWindowScene(void) {
@@ -1538,12 +1589,21 @@ static id LF27MainWindowScene(void) {
 }
 
 static id LF27ApertureController(void) {
+    id cached = gCachedApertureController;
+    if (cached) return cached;
     id app = UIApplication.sharedApplication;
     id controller = get(app, "systemApertureControllerForMainDisplay");
-    if (object(controller, "registerElement:", "@", {"@"})) return controller;
+    if (object(controller, "registerElement:", "@", {"@"})) {
+        gCachedApertureController = controller;
+        return controller;
+    }
     id scene = LF27MainWindowScene();
     id sceneController = get(scene, "systemApertureController");
-    return object(sceneController, "registerElement:", "@", {"@"}) ? sceneController : nil;
+    if (object(sceneController, "registerElement:", "@", {"@"})) {
+        gCachedApertureController = sceneController;
+        return sceneController;
+    }
+    return nil;
 }
 
 @implementation LF27ActivityManager
@@ -1574,11 +1634,13 @@ static id LF27ApertureController(void) {
 
 - (void)captureTorchState {
     double actual = 0;
+    BOOL avail = (gSelIsAvailable && gSelIsOverheated)
+        ? (((bool(*)(id, SEL))objc_msgSend)(self.torch, gSelIsAvailable) && !((bool(*)(id, SEL))objc_msgSend)(self.torch, gSelIsOverheated))
+        : (boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated"));
     BOOL ready = self.started && !self.terminating && self.writesEnabled && LF27ActiveRegistration() &&
         self.state.panel.isReady && !LF27ElementSuppressed(self.element) && LF27ApertureController() &&
         self.state.container.window && self.state.container.window.screen == UIScreen.mainScreen &&
-        boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated") &&
-        [self readBrightness:&actual];
+        avail && [self readBrightness:&actual];
     if (_lastOn.observe({actual, self.width}, ready, NSProcessInfo.processInfo.systemUptime)) {
         self.savedIntensity = _lastOn.value.intensity;
         [self scheduleTorchStateSave];
@@ -1631,6 +1693,7 @@ static id LF27ApertureController(void) {
 }
 
 - (void)disableCoverage {
+    LF27CancelPendingHWWrites();
     if (!self.coveragePublished) return;
     self.coveragePublished = NO;
     BOOL published = LF27PublishBeamWidth(self.width, false);
@@ -1676,6 +1739,12 @@ static id LF27ApertureController(void) {
         }
         self.started = YES;
         self.writesEnabled = YES;
+        gIvarTorchFlashlight = self.torch ? class_getInstanceVariable([self.torch class], "_flashlight") : nullptr;
+        gHWFlashlightClass = hardware ? [hardware class] : Nil;
+        id torchQueue = ivarObject(self.torch, "_flashlightQueue");
+        Class osQueueCls = NSClassFromString(@"OS_dispatch_queue");
+        gCachedTorchQueue = (torchQueue && osQueueCls && [torchQueue isKindOfClass:osQueueCls]) ? (dispatch_queue_t)torchQueue : nil;
+        gHWAsyncSetterSupported = (hardware && object(hardware, "setFlashlightLevel:withError:", "B", {"f", "^@"}));
         LF27TorchBridgeConfigureBrightness(LF27BrightnessSet, LF27BrightnessRead, (__bridge void *)self);
         set(self.torch, "addObserver:", self);
         self.observedFlashlight = hardware;
@@ -1695,10 +1764,18 @@ static id LF27ApertureController(void) {
 }
 
 - (bool)readBrightness:(double *)value {
-    if (!value || !NSThread.isMainThread) return false;
-    id hw = ivarObject(self.torch, "_flashlight");
+    if (!value || !NSThread.isMainThread || !self.torch) return false;
+    id hw = gIvarTorchFlashlight ? object_getIvar(self.torch, gIvarTorchFlashlight) : ivarObject(self.torch, "_flashlight");
+    if (!hw) return false;
+    SEL levelSel = gSelHWFlashlightLevel ?: sel_registerName("flashlightLevel");
+    if (gHWFlashlightClass && [hw class] == gHWFlashlightClass) {
+        float actual = ((float(*)(id, SEL))objc_msgSend)(hw, levelSel);
+        if (!std::isfinite(actual) || actual < 0 || actual > 1) return false;
+        *value = actual;
+        return true;
+    }
     if (!object(hw, "flashlightLevel", "f")) return false;
-    float actual = ((float(*)(id, SEL))objc_msgSend)(hw, sel_registerName("flashlightLevel"));
+    float actual = ((float(*)(id, SEL))objc_msgSend)(hw, levelSel);
     if (!std::isfinite(actual) || actual < 0 || actual > 1) return false;
     *value = actual;
     return true;
@@ -1759,9 +1836,11 @@ static id LF27ApertureController(void) {
     self.refreshing = YES;
     @try {
         double brightness = 0;
-        BOOL available = boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated");
+        BOOL available = (gSelIsAvailable && gSelIsOverheated)
+            ? (((bool(*)(id, SEL))objc_msgSend)(self.torch, gSelIsAvailable) && !((bool(*)(id, SEL))objc_msgSend)(self.torch, gSelIsOverheated))
+            : (boolean(self.torch, "isAvailable") && !boolean(self.torch, "isOverheated"));
         BOOL readable = [self readBrightness:&brightness];
-        unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
+        unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, gSelTorchLevel ?: sel_registerName("level"));
         BOOL on = readable ? brightness > 0 : level != 0;
         if (readable) LF27TorchBridgeBrightnessDidChange(brightness);
         BOOL rising = readable && on && !self.wasOn;
@@ -1772,7 +1851,10 @@ static id LF27ApertureController(void) {
         if (falling) [self flushTorchState];
 
         // Idle fast path: when torch is OFF and no element/coverage is active, skip all IPC/host lookups.
-        if (!on && !self.element && !self.coveragePublished) return;
+        if (!on && !self.element && !self.coveragePublished) {
+            self.stockPreempted = NO;
+            return;
+        }
 
         LF27BackendStatus admission = {};
         BOOL backendBound = LF27ReadBackendStatus(&admission) && (admission.flags & LF27StatusBound) && admission.error == LF27ErrorNone;
@@ -1783,22 +1865,22 @@ static id LF27ApertureController(void) {
         if (!admitted && self.element) {
             self.presentationSuppressed = YES;
             [self dropElement:@"LF27 unavailable, non-main host or rejected panel"];
+        } else if (!admitted && on) {
+            [self restoreStockActivityIfNeeded];
         }
         if (!on) [self disableCoverage];
         BOOL newRegistration = NO;
         if (admitted && on && !self.element) {
             LF27PanelController *panel = [[LF27PanelController alloc] initWithResourceBundle:self.bundle];
             [panel loadViewIfNeeded];
+            // Single compact icon on the left only; omit trailing provider so the right side stays empty/pure black.
             id leading = panel.isReady ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
-            id trailing = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-Expanded-D83") : nil;
             id minimal = leading ? LF27CAProvider(self.bundle, @"Flashlight-Leading-D83") : nil;
             Class cpClass = NSClassFromString(@"SBUISystemApertureContentProvider");
-            if (panel.isReady && leading && trailing &&
-                method(cpClass, sel_registerName("setLeadingContentViewProvider:"), "v", {"@"}) &&
-                method(cpClass, sel_registerName("setTrailingContentViewProvider:"), "v", {"@"})) {
+            if (panel.isReady && leading &&
+                method(cpClass, sel_registerName("setLeadingContentViewProvider:"), "v", {"@"})) {
                 id cp = [[cpClass alloc] init];
                 set(cp, "setLeadingContentViewProvider:", leading);
-                set(cp, "setTrailingContentViewProvider:", trailing);
                 set(cp, "setMinimalContentViewProvider:", minimal ?: leading);
                 // Must pass an SAElementIdentifying object (not NSString) to initWithIdentifier:contentProvider:.
                 id identifier = LF27MakeIdentifier();
@@ -1806,10 +1888,11 @@ static id LF27ApertureController(void) {
                 if (!element) {
                     self.presentationSuppressed = YES;
                     LF27WriteDiag(@"element-init-nil", @"initWithIdentifier:contentProvider: returned nil", nil);
+                    [self restoreStockActivityIfNeeded];
                 } else {
                     LF27ElementState *state = [LF27ElementState new];
                     state.element = element; state.manager = self;
-                    state.panel = panel; state.leading = leading; state.trailing = trailing; state.minimal = minimal;
+                    state.panel = panel; state.leading = leading; state.minimal = minimal;
                     panel.delegate = self;
                     objc_setAssociatedObject(element, &gStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     setInteger(element, "setMinimumSupportedLayoutMode:", 1);
@@ -1821,7 +1904,7 @@ static id LF27ApertureController(void) {
                     [panel addObserver:state forKeyPath:@"preferredContentSize" options:0 context:&gPanelKVO];
                     [panel addObserver:state forKeyPath:@"expanded" options:0 context:&gPanelKVO];
                     state.observesPanel = YES;
-                    NSMutableArray *providers = [NSMutableArray arrayWithObjects:leading, trailing, nil];
+                    NSMutableArray *providers = [NSMutableArray arrayWithObject:leading];
                     if (minimal) [providers addObject:minimal];
                     for (id p in providers) {
                         UIView *view = get(p, "providedView");
@@ -1859,18 +1942,21 @@ static id LF27ApertureController(void) {
             } else {
                 self.presentationSuppressed = YES;
                 NSString *reason = panel.failureReason.localizedDescription
-                    ?: (!leading ? @"leading CA provider nil" : !trailing ? @"trailing CA provider nil" : @"SBUISystemApertureContentProvider ABI mismatch");
+                    ?: (!leading ? @"leading CA provider nil" : @"SBUISystemApertureContentProvider ABI mismatch");
                 LF27WriteDiag(@"panel-create-failed", reason, nil);
                 NSLog(@"[LF27] Native panel/CA provider refused; preserving stock activity: %@", reason);
+                [self restoreStockActivityIfNeeded];
             }
         }
         if (self.state) {
             BOOL suppressed = LF27ElementSuppressed(self.element);
             [self.state.panel updateIntensity:brightness width:self.width on:on available:available && readable && !suppressed];
             NSString *caState = !available ? @"unavailable" : on ? @"ON" : @"OFF";
-            LF27UpdateCA(self.state.leading, caState);
-            LF27UpdateCA(self.state.trailing, caState);
-            if (self.state.minimal) LF27UpdateCA(self.state.minimal, caState);
+            if (![caState isEqualToString:self.state.lastCAState]) {
+                self.state.lastCAState = caState;
+                LF27UpdateCA(self.state.leading, caState);
+                if (self.state.minimal) LF27UpdateCA(self.state.minimal, caState);
+            }
             if (suppressed) {
                 [self disableCoverage];
             } else if (on && LF27ActiveRegistration() && !self.coveragePublished) {
@@ -1919,12 +2005,96 @@ static id LF27ApertureController(void) {
     self.width = width;
 }
 
+- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width {
+    id hw = gIvarTorchFlashlight ? object_getIvar(self.torch, gIvarTorchFlashlight) : ivarObject(self.torch, "_flashlight");
+    if (!hw || !gSelHWSetFlashlightLevel) {
+        [self applyHardwareIntensity:intensity width:width];
+        return;
+    }
+    CFAbsoluteTime now = NSProcessInfo.processInfo.systemUptime;
+    self.suppressHardwareRefreshUntil = now + 0.30;
+    self.lastHWIntensity = intensity;
+    self.lastHWWidth = width;
+    self.lastHWWriteTime = now;
+    self.width = width;
+
+    bool shouldDispatch = false;
+    uint64_t gen = 0;
+    bool needBeam = !self.coveragePublished;
+    pthread_mutex_lock(&gHWStateMutex);
+    gHWPendingIntensity = intensity;
+    gHWPendingWidth = width;
+    if (needBeam || gHWLastCommittedWidth < 0.0 || fabs(width - gHWLastCommittedWidth) >= 0.004)
+        gHWPendingNeedBeam = true;
+    gHWPendingValid = true;
+    gen = gHWGeneration;
+    if (!gHWWorkerActive) {
+        gHWWorkerActive = true;
+        shouldDispatch = true;
+    }
+    pthread_mutex_unlock(&gHWStateMutex);
+
+    if (!shouldDispatch) return;
+    __weak LF27ActivityManager *weakSelf = self;
+    __weak id weakHW = hw;
+    dispatch_queue_t q = gCachedTorchQueue ?: LF27HWQueue();
+    dispatch_async(q, ^{
+        for (;;) {
+            double reqI = 0.0, reqW = 0.0;
+            bool publishBeam = false;
+            pthread_mutex_lock(&gHWStateMutex);
+            if (!gHWPendingValid || gHWGeneration != gen) {
+                gHWWorkerActive = false;
+                pthread_mutex_unlock(&gHWStateMutex);
+                return;
+            }
+            reqI = gHWPendingIntensity;
+            reqW = gHWPendingWidth;
+            publishBeam = gHWPendingNeedBeam;
+            gHWPendingValid = false;
+            gHWPendingNeedBeam = false;
+            pthread_mutex_unlock(&gHWStateMutex);
+
+            if (publishBeam) {
+                if (LF27PublishBeamWidth(reqW, true)) {
+                    pthread_mutex_lock(&gHWStateMutex);
+                    if (gHWGeneration == gen) gHWLastCommittedWidth = reqW;
+                    pthread_mutex_unlock(&gHWStateMutex);
+                    LF27ActivityManager *s = weakSelf;
+                    if (s) s.coveragePublished = YES;
+                }
+            }
+            id strongHW = weakHW;
+            if (!strongHW || !gSelHWSetFlashlightLevel) {
+                pthread_mutex_lock(&gHWStateMutex);
+                gHWWorkerActive = false;
+                pthread_mutex_unlock(&gHWStateMutex);
+                return;
+            }
+            NSError *err = nil;
+            BOOL ok = ((BOOL(*)(id, SEL, float, NSError *__autoreleasing *))objc_msgSend)(
+                strongHW, gSelHWSetFlashlightLevel, (float)reqI, &err);
+            if (!ok) {
+                pthread_mutex_lock(&gHWStateMutex);
+                gHWWorkerActive = false;
+                pthread_mutex_unlock(&gHWStateMutex);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    LF27ActivityManager *s = weakSelf;
+                    if (s && s.started && !s.terminating) [s requestRefresh];
+                });
+                return;
+            }
+        }
+    });
+}
+
 - (void)panelRequestedIntensity:(double)intensity width:(double)width {
     @try {
         if (!self.started || self.terminating || !std::isfinite(intensity) || !std::isfinite(width) ||
             intensity < 0 || intensity > 1 || width < 0 || width > 1) return;
         if (intensity <= 0) {
             self.pendingHWFlush = NO;
+            LF27CancelPendingHWWrites();
             [self panelRequestedPower:NO];
             return;
         }
@@ -1946,12 +2116,20 @@ static id LF27ApertureController(void) {
         }
 
         // Skip redundant hardware writes when values barely changed.
-        if (self.coveragePublished && fabs(intensity - self.lastHWIntensity) < 0.006 &&
-            fabs(width - self.lastHWWidth) < 0.006 && (now - self.lastHWWriteTime) < 0.25) {
+        if (self.coveragePublished && fabs(intensity - self.lastHWIntensity) < 0.004 &&
+            fabs(width - self.lastHWWidth) < 0.004 && (now - self.lastHWWriteTime) < 0.25) {
             return;
         }
 
-        // Cap synchronous AVFlashlight/IPC writes to ~25Hz with trailing flush so 120Hz CA visuals stay silky smooth.
+        // Fast path: dispatch coalesced AVFlashlight & Darwin beam IPC completely off the main thread
+        // onto SBUIFlashlightController._flashlightQueue so 120Hz UIKit/CA drag never stalls on mediaserverd XPC.
+        if (gHWAsyncSetterSupported && gSelHWSetFlashlightLevel) {
+            self.pendingHWFlush = NO;
+            [self enqueueAsyncHardwareIntensity:intensity width:width];
+            return;
+        }
+
+        // Fallback if AVFlashlight direct setter is unavailable: cap synchronous main-thread writes to ~25Hz.
         if (!self.coveragePublished || (now - self.lastHWWriteTime) >= 0.040) {
             self.pendingHWFlush = NO;
             [self applyHardwareIntensity:intensity width:width];
@@ -1977,6 +2155,7 @@ static id LF27ApertureController(void) {
     @try {
         if (!self.started || self.terminating) return;
         self.pendingHWFlush = NO;
+        LF27CancelPendingHWWrites();
         if (!on) {
             [self captureTorchState]; [self flushTorchStateAsync]; self.powerOnDeadline = 0;
             if (LF27PublishBeamWidth(self.width, false)) self.coveragePublished = NO;
@@ -2012,6 +2191,7 @@ static id LF27ApertureController(void) {
         gLF27ExpandedActive = false;
         gLF27SpringWindowMode = 0;
         self.pendingHWFlush = NO;
+        LF27CancelPendingHWWrites();
         id old = self.registration; self.registration = nil;
         LF27ElementState *state = self.state; self.state = nil;
         state.settingLayout = YES;
@@ -2022,10 +2202,19 @@ static id LF27ApertureController(void) {
         state.panel.delegate = nil;
         invalidate(old, reason);
         self.element = nil;
+        BOOL shouldRestoreStock = (old != nil || self.stockPreempted);
+        self.stockPreempted = NO;
         id stock = self.stockManager;
-        if (old && stock && gOriginalStockLevel && object(self.torch, "level", "Q")) {
-            unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, sel_registerName("level"));
-            gOriginalStockLevel(stock, sel_registerName("flashlightLevelDidChange:"), level);
+        if (shouldRestoreStock && stock && gOriginalStockLevel && object(self.torch, "level", "Q")) {
+            unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, gSelTorchLevel ?: sel_registerName("level"));
+            if (old || level > 0) {
+                gInStockLevel = true;
+                @try {
+                    gOriginalStockLevel(stock, sel_registerName("flashlightLevelDidChange:"), level);
+                } @finally {
+                    gInStockLevel = false;
+                }
+            }
         }
         if (self.coveragePublished && !self.terminating && self.started) {
             self.coveragePublished = NO;
@@ -2040,6 +2229,22 @@ static id LF27ApertureController(void) {
     if (!LF27ActiveRegistration() || !self.state.panel.isReady) return;
     id token = ivarObject(self.stockManager, "_flashlightActivityAssertion");
     invalidate(token, @"LF27 verified custom activity owns presentation");
+}
+
+- (void)restoreStockActivityIfNeeded {
+    if (!self.stockPreempted) return;
+    self.stockPreempted = NO;
+    id stock = self.stockManager;
+    if (!stock || !gOriginalStockLevel || !self.torch) return;
+    unsigned long long level = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, gSelTorchLevel ?: sel_registerName("level"));
+    if (level > 0) {
+        gInStockLevel = true;
+        @try {
+            gOriginalStockLevel(stock, sel_registerName("flashlightLevelDidChange:"), level);
+        } @finally {
+            gInStockLevel = false;
+        }
+    }
 }
 
 - (void)stop {
@@ -2071,17 +2276,37 @@ static void LF27HardwareSetter(id self, SEL cmd, float level) {
 }
 
 static void LF27StockLevel(id self, SEL cmd, unsigned long long level) {
-    gOriginalStockLevel(self, cmd, level);
-    if (gManager) {
-        gManager.stockManager = self;
-        if (level > 0 && LF27ActiveRegistration() && gManager.state.panel.isReady)
-            [gManager suppressStockIfReplaced];
+    if (gInStockLevel) {
+        gOriginalStockLevel(self, cmd, level);
+        return;
     }
+    if (gManager) gManager.stockManager = self;
+    // Extra safety preemption: when our plugin is started and eligible to own presentation,
+    // block SBFlashlightActivityManager from flashing a stock capsule frame on torch-on;
+    // if registration or panel creation later fails, restoreStockActivityIfNeeded replays this safely.
+    if (level > 0 && gManager && gManager.started && !gManager.terminating &&
+        gManager.writesEnabled && !gManager.presentationSuppressed && LF27ApertureController()) {
+        gManager.stockPreempted = YES;
+        if (LF27ShouldSuppressHardwareEcho() || gManager.applyingPanelWrite) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gManager) {
+                gManager.stockManager = self;
+                [gManager requestRefresh];
+            }
+        });
+        return;
+    }
+    if (level == 0 && gManager) gManager.stockPreempted = NO;
+    gOriginalStockLevel(self, cmd, level);
+    if (level > 0 && gManager && LF27ActiveRegistration() && gManager.state.panel.isReady)
+        [gManager suppressStockIfReplaced];
     if (level > 0 && LF27ShouldSuppressHardwareEcho()) return;
     if (gManager && gManager.applyingPanelWrite) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        gManager.stockManager = self;
-        [gManager requestRefresh];
+        if (gManager) {
+            gManager.stockManager = self;
+            [gManager requestRefresh];
+        }
     });
 }
 

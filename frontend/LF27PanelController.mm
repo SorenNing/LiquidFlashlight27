@@ -58,6 +58,7 @@
     LF27::Point _model,_saved,_unconstrained;
     CGPoint _touchOrigin;
     CFTimeInterval _touchTime;
+    CFTimeInterval _lastSizeUpdateTime;
     double _direction;
     BOOL _expanded,_available,_active,_touching,_presentedTouching,_suppressPresentation,_compatible,_emitting;
     NSError *_failureReason;
@@ -240,13 +241,29 @@
 }
 - (void)updatePreferredSize:(LF27::Point)point {
     if(!self.isReady)return;
+    // Fast path: inside unit [0, 1] range, stretched() is identically preferredWidth x preferredHeight.
+    BOOL inBounds=(point.width>=0.0 && point.width<=1.0 && point.intensity>=0.0 && point.intensity<=1.0);
+    CGSize prev=self.preferredContentSize;
+    if(inBounds){
+        CGFloat scale=self.traitCollection.displayScale?:UIScreen.mainScreen.scale;
+        CGSize base=CGSizeMake(round(LF27::preferredWidth*scale)/scale,round(LF27::preferredHeight*scale)/scale);
+        if(fabs(base.width-prev.width)>=0.5 || fabs(base.height-prev.height)>=0.5){
+            self.preferredContentSize=base;
+            _lastSizeUpdateTime=CACurrentMediaTime();
+        }
+        return;
+    }
+    CFTimeInterval now=CACurrentMediaTime();
+    if(_active && (now-_lastSizeUpdateTime)<0.016)return;
     LF27::Size s=LF27::stretched(point,_settings);
     CGFloat scale=self.traitCollection.displayScale?:UIScreen.mainScreen.scale;
     CGSize next=CGSizeMake(round(s.width*scale)/scale,round(s.height*scale)/scale);
-    CGSize prev=self.preferredContentSize;
+    CGFloat threshold=_active?1.5:0.5;
     // Avoid firing KVO and SpringBoard SystemAperture relayouts at 120Hz when size is unchanged.
-    if(fabs(next.width-prev.width)>=0.5 || fabs(next.height-prev.height)>=0.5)
+    if(fabs(next.width-prev.width)>=threshold || fabs(next.height-prev.height)>=threshold){
         self.preferredContentSize=next;
+        _lastSizeUpdateTime=now;
+    }
 }
 - (void)emitModelWithPreviousPower:(BOOL)previous {
     if(!self.isReady||_emitting)return;

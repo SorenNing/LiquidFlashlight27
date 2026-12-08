@@ -195,6 +195,23 @@ def source_contracts():
     assert 'flushTorchStateAsync' in body(source, 'static void LF27SetLayoutMode(id self, SEL cmd, long long mode, long long reason)')
     assert 'LF27ShouldSuppressHardwareEcho' in body(source, 'static void LF27StockLevel(id self, SEL cmd, unsigned long long level)')
 
+    # 0.1.8 contracts: single left compact icon (no trailing icon), stock capsule preemption + fallback,
+    # off-main-thread coalesced drag hardware writes, cached aperture controller, snappy tracking, Flashlight 27 name.
+    assert 'setTrailingContentViewProvider:' not in source
+    assert 'Flashlight-Leading-Expanded-D83' not in source
+    assert 'stockPreempted' in body(source, 'static void LF27StockLevel(id self, SEL cmd, unsigned long long level)')
+    assert 'restoreStockActivityIfNeeded' in body(source, '- (void)refresh')
+    assert 'gInStockLevel = true;' in body(source, '- (void)restoreStockActivityIfNeeded')
+    assert 'enqueueAsyncHardwareIntensity:' in body(source, '- (void)panelRequestedIntensity:(double)intensity width:(double)width')
+    assert 'setFlashlightLevel:withError:' in source
+    assert 'LF27CancelPendingHWWrites()' in body(source, '- (void)panelRequestedPower:(BOOL)on')
+    assert 'LF27CancelPendingHWWrites()' in body(source, '- (void)dropElement:(NSString *)reason')
+    assert 'gCachedApertureController' in ap
+    assert '0.96, 0.065' in anim
+    assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
+    ctl = (ROOT / 'control').read_text()
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.8' in ctl
+
 
 def main():
     source_contracts()

@@ -164,10 +164,12 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
                     @"setTrackingDampingRatio:", @"setTrackingResponse:",
                     @"setTrackingRetargetImpulse:", @"setInertialProjectionDeceleration:",
                 ];
+                // Keep release spring identical to 27.3, while tightening tracking response (0.065s / 0.96 damping)
+                // so 2D finger drags stay tightly locked to the finger at 120Hz instead of lagging 377ms behind.
                 double values[] = {
                     st.dampingRatio, st.response, st.retargetImpulse,
-                    st.trackingDampingRatio, st.trackingResponse,
-                    st.trackingRetargetImpulse, st.inertialProjectionDeceleration,
+                    0.96, 0.065,
+                    0.0, st.inertialProjectionDeceleration,
                 };
                 for (NSUInteger n = 0; n < selectors.count; ++n)
                     [self applyOptionalDoubleSetting:selectors[n] value:values[n]];

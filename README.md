@@ -1,4 +1,4 @@
-# LiquidFlashlight27 / 液态手电筒
+# LiquidFlashlight27 / Flashlight 27
 
 Independent iOS 27.3 Dynamic Flashlight port targeting iOS 17 / Dynamic Island devices.
 Package ID: `com.ning.liquidflashlight27`. Author/Maintainer: **Ning**.
