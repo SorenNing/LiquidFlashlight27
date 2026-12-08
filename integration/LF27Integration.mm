@@ -181,11 +181,13 @@ static __weak id gCachedApertureController;
 static __weak dispatch_queue_t gCachedTorchQueue;
 static pthread_mutex_t gHWStateMutex = PTHREAD_MUTEX_INITIALIZER;
 static bool gHWWorkerActive;
+static bool gHWWorkerScheduled;
 static bool gHWPendingValid;
 static bool gHWPendingNeedBeam;
 static double gHWPendingIntensity;
 static double gHWPendingWidth;
 static double gHWLastCommittedWidth = -1.0;
+static CFAbsoluteTime gHWLastDispatchTime;
 static uint64_t gHWGeneration;
 static bool gDescHasBounds;
 static bool gPropHookInstalled;
@@ -353,7 +355,9 @@ static void LF27CancelPendingHWWrites(void) {
     ++gHWGeneration;
     gHWPendingValid = false;
     gHWPendingNeedBeam = false;
+    gHWWorkerScheduled = false;
     gHWLastCommittedWidth = -1.0;
+    gHWLastDispatchTime = 0.0;
     pthread_mutex_unlock(&gHWStateMutex);
 }
 
@@ -395,7 +399,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.10";
+        d[@"version"] = @"0.1.11";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -1632,7 +1636,7 @@ static id LF27ApertureController(void) {
     NSTimer *timer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *fired) {
         LF27ActivityManager *s = weakSelf;
         if (!s || s.persistenceTimer != fired) return;
-        if (s->_lastOn.due(NSProcessInfo.processInfo.systemUptime)) [s flushTorchState];
+        if (s->_lastOn.due(NSProcessInfo.processInfo.systemUptime)) [s flushTorchStateAsync];
         else [s scheduleTorchStateSave];
     }];
     timer.tolerance = LF27Policy::persistenceTolerance;
@@ -2029,6 +2033,8 @@ static id LF27ApertureController(void) {
         return;
     }
     CFAbsoluteTime now = NSProcessInfo.processInfo.systemUptime;
+    BOOL interacting = self.state.panel.isInteracting;
+    double prevI = self.lastHWIntensity;
     self.suppressHardwareRefreshUntil = now + 0.30;
     self.lastHWIntensity = intensity;
     self.lastHWWidth = width;
@@ -2036,6 +2042,7 @@ static id LF27ApertureController(void) {
     self.width = width;
 
     bool shouldDispatch = false;
+    double dispatchAfterDelay = 0.0;
     uint64_t gen = 0;
     bool needBeam = !self.coveragePublished;
     pthread_mutex_lock(&gHWStateMutex);
@@ -2046,8 +2053,23 @@ static id LF27ApertureController(void) {
     gHWPendingValid = true;
     gen = gHWGeneration;
     if (!gHWWorkerActive) {
-        gHWWorkerActive = true;
-        shouldDispatch = true;
+        double delaySec = 0.0;
+        if (interacting && !needBeam && gHWLastDispatchTime > 0.0 && fabs(intensity - prevI) < 0.10) {
+            double elapsed = now - gHWLastDispatchTime;
+            if (elapsed < 0.032) delaySec = 0.032 - elapsed;
+        }
+        if (delaySec >= 0.004) {
+            if (!gHWWorkerScheduled) {
+                gHWWorkerScheduled = true;
+                dispatchAfterDelay = delaySec;
+                shouldDispatch = true;
+            }
+        } else {
+            gHWWorkerActive = true;
+            gHWWorkerScheduled = false;
+            gHWLastDispatchTime = now;
+            shouldDispatch = true;
+        }
     }
     pthread_mutex_unlock(&gHWStateMutex);
 
@@ -2055,7 +2077,20 @@ static id LF27ApertureController(void) {
     __weak LF27ActivityManager *weakSelf = self;
     __weak id weakHW = hw;
     dispatch_queue_t q = gCachedTorchQueue ?: LF27HWQueue();
-    dispatch_async(q, ^{
+    BOOL fromTimer = (dispatchAfterDelay > 0.0);
+    dispatch_block_t runWorker = ^{
+        pthread_mutex_lock(&gHWStateMutex);
+        if (fromTimer) {
+            if (!gHWWorkerScheduled || gHWWorkerActive || !gHWPendingValid || gHWGeneration != gen) {
+                gHWWorkerScheduled = false;
+                pthread_mutex_unlock(&gHWStateMutex);
+                return;
+            }
+            gHWWorkerScheduled = false;
+            gHWWorkerActive = true;
+        }
+        pthread_mutex_unlock(&gHWStateMutex);
+
         for (;;) {
             double reqI = 0.0, reqW = 0.0;
             bool publishBeam = false;
@@ -2070,6 +2105,7 @@ static id LF27ApertureController(void) {
             publishBeam = gHWPendingNeedBeam;
             gHWPendingValid = false;
             gHWPendingNeedBeam = false;
+            gHWLastDispatchTime = NSProcessInfo.processInfo.systemUptime;
             pthread_mutex_unlock(&gHWStateMutex);
 
             if (publishBeam) {
@@ -2102,7 +2138,12 @@ static id LF27ApertureController(void) {
                 return;
             }
         }
-    });
+    };
+    if (fromTimer) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(dispatchAfterDelay * (double)NSEC_PER_SEC)), q, runWorker);
+    } else {
+        dispatch_async(q, runWorker);
+    }
 }
 
 - (void)panelRequestedIntensity:(double)intensity width:(double)width {
@@ -2127,7 +2168,10 @@ static id LF27ApertureController(void) {
             if (alert && gSelResetAlertTimer && [alert respondsToSelector:gSelResetAlertTimer])
                 ((void(*)(id, SEL))objc_msgSend)(alert, gSelResetAlertTimer);
         }
-        if (now - self.lastDragCaptureTime >= 0.25) {
+        BOOL interacting = self.state.panel.isInteracting;
+        if (!interacting && (now - self.lastDragCaptureTime >= 0.15 ||
+            fabs(intensity - _lastOn.value.intensity) >= 0.005 ||
+            fabs(width - _lastOn.value.width) >= 0.005)) {
             self.lastDragCaptureTime = now;
             [self captureTorchState];
         }

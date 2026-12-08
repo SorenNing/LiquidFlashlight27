@@ -21,14 +21,54 @@
 static NSError *LF27Error(NSString *text);
 static const char *LF27Unqualified(const char *t);
 static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments);
-static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel);
+static void LF27RelaxTransitionFrameRates(CALayer *layer, SEL stateTransitionsSel, SEL elementsSel, SEL animationSel, SEL rangeSel, SEL setRangeSel, bool rangeValid);
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel, SEL stateTransitionsSel, SEL elementsSel, SEL animationSel, SEL rangeSel, SEL setRangeSel, bool rangeValid);
 static NSString *gLF27VerifiedBundlePath;
 
-static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel) {
+static void LF27RelaxTransitionFrameRates(CALayer *layer, SEL stateTransitionsSel, SEL elementsSel, SEL animationSel, SEL rangeSel, SEL setRangeSel, bool rangeValid) {
+    if (!rangeValid || !layer || !stateTransitionsSel || !elementsSel || !animationSel || !rangeSel || !setRangeSel) return;
+    if (![layer respondsToSelector:stateTransitionsSel]) return;
+    @try {
+        id transitions = ((id(*)(id, SEL))objc_msgSend)(layer, stateTransitionsSel);
+        if (![transitions isKindOfClass:NSArray.class]) return;
+        for (id transition in (NSArray *)transitions) {
+            if (![transition respondsToSelector:elementsSel]) continue;
+            id elements = ((id(*)(id, SEL))objc_msgSend)(transition, elementsSel);
+            if (![elements isKindOfClass:NSArray.class]) continue;
+            for (id element in (NSArray *)elements) {
+                if (![element respondsToSelector:animationSel]) continue;
+                id anim = ((id(*)(id, SEL))objc_msgSend)(element, animationSel);
+                if (![anim isKindOfClass:CAAnimation.class]) continue;
+                if (![anim respondsToSelector:rangeSel] || ![anim respondsToSelector:setRangeSel]) continue;
+                CAFrameRateRange range = ((CAFrameRateRange(*)(id, SEL))objc_msgSend)(anim, rangeSel);
+                if (range.minimum > 60.0f) {
+                    float maxRate = range.maximum >= 60.0f ? range.maximum : 120.0f;
+                    float prefRate = range.preferred >= 60.0f ? range.preferred : 120.0f;
+                    ((void(*)(id, SEL, CAFrameRateRange))objc_msgSend)(
+                        anim, setRangeSel, CAFrameRateRangeMake(60.0f, maxRate, prefRate));
+                }
+            }
+        }
+    } @catch (NSException *) {}
+}
+
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel, SEL stateTransitionsSel, SEL elementsSel, SEL animationSel, SEL rangeSel, SEL setRangeSel, bool rangeValid) {
     if (!layer) return;
     if (layer.shouldRasterize) {
         layer.shouldRasterize = NO;
     }
+    NSString *lname = layer.name;
+    BOOL preserveEdgeAA = lname &&
+        ([lname isEqualToString:@"circle"] ||
+         [lname isEqualToString:@"tick"] ||
+         [lname isEqualToString:@"arc_crop_left"] ||
+         [lname isEqualToString:@"arc_crop_right"] ||
+         [lname isEqualToString:@"bottom subtract"] ||
+         [lname isEqualToString:@"moon"]);
+    if (layer.allowsEdgeAntialiasing && !preserveEdgeAA) {
+        layer.allowsEdgeAntialiasing = NO;
+    }
+    LF27RelaxTransitionFrameRates(layer, stateTransitionsSel, elementsSel, animationSel, rangeSel, setRangeSel, rangeValid);
     if (replicatorClass && [layer isKindOfClass:replicatorClass] && layer != ticksringLayer) {
         CAReplicatorLayer *rep = (CAReplicatorLayer *)layer;
         if (rep.instanceCount > 24) {
@@ -70,8 +110,11 @@ static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, C
             layer.opacity = 0.0f;
         }
     }
+    if (layer.mask) {
+        LF27OptimizePackageLayers(layer.mask, indicatorLayer, ticksringLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel, stateTransitionsSel, elementsSel, animationSel, rangeSel, setRangeSel, rangeValid);
+    }
     for (CALayer *child in layer.sublayers) {
-        LF27OptimizePackageLayers(child, indicatorLayer, ticksringLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel);
+        LF27OptimizePackageLayers(child, indicatorLayer, ticksringLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel, stateTransitionsSel, elementsSel, animationSel, rangeSel, setRangeSel, rangeValid);
     }
 }
 
@@ -231,13 +274,21 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _middleGlowDimmerLayer = layers[@"middleglowDimmer"];
         _view.clipsToBounds = YES;
         _view.layer.masksToBounds = YES;
+        BOOL caRangeABI = LF27ABI(CAAnimation.class, @"preferredFrameRateRange", @encode(CAFrameRateRange), @[]) &&
+                          LF27ABI(CAAnimation.class, @"setPreferredFrameRateRange:", "v", @[@(@encode(CAFrameRateRange))]);
         LF27OptimizePackageLayers(_view.layer,
                                   _indicatorLayer,
                                   _ticksringLayer,
                                   NSClassFromString(@"CABackdropLayer"),
                                   CAReplicatorLayer.class,
                                   sel_registerName("setEnabled:"),
-                                  sel_registerName("setGroupName:"));
+                                  sel_registerName("setGroupName:"),
+                                  sel_registerName("stateTransitions"),
+                                  sel_registerName("elements"),
+                                  sel_registerName("animation"),
+                                  sel_registerName("preferredFrameRateRange"),
+                                  sel_registerName("setPreferredFrameRateRange:"),
+                                  caRangeABI);
         _spreadBeamLayer.opacity = 0.115f;
         _view.userInteractionEnabled = NO;
         _ready = YES;
@@ -337,54 +388,56 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     BOOL firstApply = !_hasAppliedGeometry;
     BOOL widthChanged = firstApply || fabs(width - _lastWidthForGeom) >= 1e-4;
     BOOL intensityChanged = firstApply || fabs(intensity - _lastIntensityForDimmer) >= 1e-4;
-    LF27::Beam b = LF27::beam(p);
     LF27::Indicator d = LF27::indicator(p);
-    auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    @try {
-        // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a), zero dictionary lookups;
-        // skip pure-width layers during vertical brightness drags and pure-intensity dimmers during width drags.
-        if (widthChanged) {
-            _wideRainbowLayer.affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
-            _wideRainbowLayer.opacity = b.rainbowOpacity;
-            _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
-            _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
-            _straightBeamLayer.opacity = (float)fmin(1.0, b.straightOpacity * 1.85);
-            _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
-            double boostedRainOpacity = fmin(1.0, b.rainOpacity * 3.0);
-            _rainLLayer.opacity = (float)boostedRainOpacity;
-            _rainRLayer.opacity = (float)boostedRainOpacity;
-            _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-            _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
-            _arcCropLeft.affineTransform = rotation(d.leftDegrees);
-            _arcCropRight.affineTransform = rotation(d.rightDegrees);
-            _tickLayer.position = CGPointMake(19, d.tickY);
-            _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
-            _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
-            _lastWidthForGeom = width;
+    if (widthChanged || intensityChanged) {
+        LF27::Beam b = LF27::beam(p);
+        auto rotation = [](double degrees) { return CGAffineTransformMakeRotation(degrees * M_PI / 180); };
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        @try {
+            // Exact final model-layer writes reconstructed from iOS 27.3 (24C5058a), zero dictionary lookups;
+            // skip pure-width layers during vertical brightness drags and pure-intensity dimmers during width drags.
+            if (widthChanged) {
+                _wideRainbowLayer.affineTransform = CGAffineTransformMakeScale(b.rainbowX, b.rainbowY);
+                _wideRainbowLayer.opacity = b.rainbowOpacity;
+                _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
+                _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
+                _straightBeamLayer.opacity = (float)fmin(1.0, b.straightOpacity * 1.85);
+                _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
+                double boostedRainOpacity = fmin(1.0, b.rainOpacity * 3.0);
+                _rainLLayer.opacity = (float)boostedRainOpacity;
+                _rainRLayer.opacity = (float)boostedRainOpacity;
+                _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+                _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
+                _arcCropLeft.affineTransform = rotation(d.leftDegrees);
+                _arcCropRight.affineTransform = rotation(d.rightDegrees);
+                _tickLayer.position = CGPointMake(19, d.tickY);
+                _ticksringLayer.instanceTransform = CATransform3DMakeRotation(d.instanceDegrees * M_PI / 180, 0, 0, 1);
+                _ticksringLayer.transform = CATransform3DMakeRotation(d.ringDegrees * M_PI / 180, 0, 0, 1);
+                _lastWidthForGeom = width;
+            }
+            if (intensityChanged) {
+                _spreadDimmerLayer.opacity = b.beamDimmer;
+                _straightDimmerLayer.opacity = b.beamDimmer;
+                _rainLDimmerLayer.opacity = b.rainDimmer;
+                _rainRDimmerLayer.opacity = b.rainDimmer;
+                _flashlightImageLayer.opacity = (float)fmin(1.0, b.flashlightOpacity * 1.65);
+                _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
+                _middleGlowDimmerLayer.opacity = b.middleDimmer;
+                _lastIntensityForDimmer = intensity;
+            }
+            _glyphHolderLayer.affineTransform = rotation(d.holderDegrees);
+            _circleLayer.bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
+            _circleLayer.cornerRadius = d.circleSize * .5;
+            _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
+            _hasAppliedGeometry = YES;
+            _lastAppliedIntensity = intensity;
+            _lastAppliedWidth = width;
+        } @catch (NSException *e) {
+            return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
+        } @finally {
+            [CATransaction commit];
         }
-        if (intensityChanged) {
-            _spreadDimmerLayer.opacity = b.beamDimmer;
-            _straightDimmerLayer.opacity = b.beamDimmer;
-            _rainLDimmerLayer.opacity = b.rainDimmer;
-            _rainRDimmerLayer.opacity = b.rainDimmer;
-            _flashlightImageLayer.opacity = (float)fmin(1.0, b.flashlightOpacity * 1.65);
-            _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
-            _middleGlowDimmerLayer.opacity = b.middleDimmer;
-            _lastIntensityForDimmer = intensity;
-        }
-        _glyphHolderLayer.affineTransform = rotation(d.holderDegrees);
-        _circleLayer.bounds = CGRectMake(0, 0, d.circleSize, d.circleSize);
-        _circleLayer.cornerRadius = d.circleSize * .5;
-        _glyphLayer.position = CGPointMake(d.glyphX, d.glyphY);
-        _hasAppliedGeometry = YES;
-        _lastAppliedIntensity = intensity;
-        _lastAppliedWidth = width;
-    } @catch (NSException *e) {
-        return [self fail:[@"Layer/state write: " stringByAppendingString:e.reason ?: e.name]];
-    } @finally {
-        [CATransaction commit];
     }
 
     // Match native iOS 27.3 _transitionToExpandedStateWithIntensity:width: prime beam layers first,

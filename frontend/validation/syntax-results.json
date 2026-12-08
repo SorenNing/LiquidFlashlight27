@@ -2,9 +2,9 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T09:26:42.405111+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 59.24,
+    "started_utc": "2026-12-08T18:48:14.281754+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 177.335,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -40,9 +40,9 @@
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T09:27:41.658127+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 24.264,
+    "started_utc": "2026-12-08T18:51:11.633327+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 127.745,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -78,9 +78,9 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T09:28:05.932158+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 50.101,
+    "started_utc": "2026-12-08T18:53:19.395074+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 80.912,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -116,9 +116,9 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T09:28:56.049443+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 61.136,
+    "started_utc": "2026-12-08T18:54:40.336712+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 115.381,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -154,9 +154,9 @@
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T09:29:57.204340+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 32.176,
+    "started_utc": "2026-12-08T18:56:35.730059+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 70.275,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -192,9 +192,9 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T09:30:29.396151+00:00",
-    "timeout_seconds": 120,
-    "duration_seconds": 53.546,
+    "started_utc": "2026-12-08T18:57:46.021824+00:00",
+    "timeout_seconds": 300,
+    "duration_seconds": 57.21,
     "status": "PASS",
     "exit_code": 0,
     "command": [

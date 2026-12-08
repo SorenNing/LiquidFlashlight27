@@ -64,7 +64,7 @@ def verify_deb(deb,arch):
  data=untar(raw)
  assert set(ctl)=={'control','md5sums'}
  info=dict(l.split(': ',1) for l in ctl['control'].decode().splitlines() if ': ' in l)
- assert info['Package']=='com.ning.liquidflashlight27' and info['Name']=='Flashlight 27' and info['Version']=='0.1.10'
+ assert info['Package']=='com.ning.liquidflashlight27' and info['Name']=='Flashlight 27' and info['Version']=='0.1.11'
  assert info['Architecture']=='iphoneos-'+arch and info['Author']==info['Maintainer']=='Ning'
  assert 'Conflicts' not in info, info
  md5={p:h for h,p in (l.split('  ',1) for l in ctl['md5sums'].decode().splitlines())};assert set(md5)==set(data)

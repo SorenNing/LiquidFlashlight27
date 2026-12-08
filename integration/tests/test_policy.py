@@ -210,13 +210,18 @@ def source_contracts():
     assert '0.96, 0.065' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.10' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.11' in ctl
 
-    # 0.1.9+0.1.10 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
-    # collapsed panel.hidden / sensor-shadow query cache / 60Hz min floor / refresh echo guard,
-    # while restoring luminous beam, rainbow, glyph and indicator brightness without live backdrop capture.
+    # 0.1.9+0.1.10+0.1.11 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
+    # collapsed panel.hidden / sensor-shadow query cache / 60Hz min floor / refresh echo guard /
+    # non-vector allowsEdgeAntialiasing off / stateTransitions frame-rate relax / settled-tail CATransaction guard /
+    # cached panel scale & unit size / async debounce timer flush / 30Hz drag HW coalescing / drag-safe capture,
+    # while preserving luminous beam, rainbow, glyph and indicator brightness without live backdrop capture.
     assert 'LF27OptimizePackageLayers' in pkg
     assert 'layer.shouldRasterize = NO;' in pkg
+    assert 'layer.allowsEdgeAntialiasing = NO;' in pkg
+    assert 'LF27RelaxTransitionFrameRates' in pkg
+    assert 'if (widthChanged || intensityChanged)' in pkg
     assert 'layer != ticksringLayer' in pkg
     assert 'rep.instanceCount = 24;' in pkg
     assert '_spreadBeamLayer.opacity = 0.115f;' in pkg
@@ -227,11 +232,16 @@ def source_contracts():
     assert 'LF27.BeamBackdropDisabled' in pkg
     assert '_view.clipsToBounds = YES;' in pkg and '_view.layer.masksToBounds = YES;' in pkg
     assert 'view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;' in panel
+    assert '_cachedDisplayScale' in panel and '_hasUnitPreferredSize' in panel
+    assert 'minimumFrameRate=60' in (ROOT / 'frontend/LF27Math.hpp').read_text()
     assert 'CAFrameRateRangeMake(60.0f,' in anim
     assert 'CAFrameRateRangeMake(60.0f, 120.0f, 120.0f)' in body(source, 'static void LF27ConfigureFluidBehavior(id behavior, double response, double damping)')
     assert 'self.sensorShadowQueried' in layout
     refresh_body = body(source, '- (void)refresh')
     assert 'self.applyingPanelWrite = YES;' in refresh_body and 'self.suppressHardwareRefreshUntil' in refresh_body
+    assert 'flushTorchStateAsync' in body(source, '- (void)scheduleTorchStateSave')
+    assert 'gHWWorkerScheduled' in body(source, '- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width')
+    assert 'self.state.panel.isInteracting' in body(source, '- (void)panelRequestedIntensity:(double)intensity width:(double)width')
 
 
 def main():

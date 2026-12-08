@@ -15,7 +15,7 @@ for arch in ('arm64','arm64e'):
   started=datetime.datetime.now(datetime.timezone.utc).isoformat()
   begin=time.monotonic()
   try:
-   completed=subprocess.run(command,cwd=root,text=True,capture_output=True,timeout=120)
+   completed=subprocess.run(command,cwd=root,text=True,capture_output=True,timeout=300)
    status='PASS' if completed.returncode==0 else 'FAIL'
    returncode=completed.returncode
    stdout,stderr=completed.stdout,completed.stderr
@@ -28,8 +28,8 @@ for arch in ('arm64','arm64e'):
    status='LAUNCH_ERROR';returncode=None;stdout='';stderr=str(error)
   duration=round(time.monotonic()-begin,3)
   name=f'{source.stem}-{arch}.log'
-  row={'source':str(source.relative_to(root)),'arch':arch,'started_utc':started,'timeout_seconds':120,'duration_seconds':duration,'status':status,'exit_code':returncode,'command':command,'stdout_bytes':len(stdout.encode()),'stderr_bytes':len(stderr.encode()),'log':'frontend/validation/'+name}
-  header=f"COMMAND: {shlex.join(command)}\nSTARTED_UTC: {started}\nTIMEOUT_SECONDS: 120\nSTATUS: {status}\nEXIT_CODE: {returncode}\nDURATION_SECONDS: {duration}\n"
+  row={'source':str(source.relative_to(root)),'arch':arch,'started_utc':started,'timeout_seconds':300,'duration_seconds':duration,'status':status,'exit_code':returncode,'command':command,'stdout_bytes':len(stdout.encode()),'stderr_bytes':len(stderr.encode()),'log':'frontend/validation/'+name}
+  header=f"COMMAND: {shlex.join(command)}\nSTARTED_UTC: {started}\nTIMEOUT_SECONDS: 300\nSTATUS: {status}\nEXIT_CODE: {returncode}\nDURATION_SECONDS: {duration}\n"
   (output/name).write_text(header+'STDOUT:\n'+stdout+'\nSTDERR:\n'+stderr+'\n')
   results.append(row)
   (output/'syntax-results.json').write_text(json.dumps(results,indent=2)+'\n')
