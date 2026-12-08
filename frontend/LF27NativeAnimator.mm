@@ -177,7 +177,7 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
                 NSMethodSignature *fs = LF27Signature(_behavior, frameSetter, "v", @[@"{CAFrameRateRange=fff}", @"N"]);
                 if (fs) {
                     NSInvocation *fcall = LF27Invocation(_behavior, frameSetter, fs);
-                    CAFrameRateRange range = CAFrameRateRangeMake(st.minimumFrameRate, st.maximumFrameRate, st.preferredFrameRate);
+                    CAFrameRateRange range = CAFrameRateRangeMake(60.0f, st.maximumFrameRate, st.preferredFrameRate);
                     NSUInteger wideReason = st.highFrameRateReason;
                     unsigned int narrowReason = st.highFrameRateReason;
                     [fcall setArgument:&range atIndex:2];

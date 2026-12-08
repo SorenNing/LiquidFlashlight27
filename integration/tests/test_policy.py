@@ -150,7 +150,7 @@ def source_contracts():
     assert 'CFPreferencesSynchronize(gStateDomain' in source
     layout = re.sub(r'\s+', '', body(source, '- (void)layoutInContainer:(UIView *)container'))
     assert 'container.window.screen==UIScreen.mainScreen' in layout
-    assert 'panel.hidden=!self.panel.isReady||!self.panel.available||suppressed;' in layout
+    assert 'panel.hidden=!canShow;' in layout
     assert 'panel.alpha=canShow?1.0:0.0;' in layout
     panel = (ROOT / 'frontend/LF27PanelController.mm').read_text()
     dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
@@ -210,7 +210,21 @@ def source_contracts():
     assert '0.96, 0.065' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.8' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.9' in ctl
+
+    # 0.1.9 contracts: eliminate CABackdropLayer global screen capture / giant shouldRasterize / 36x replicator overdraw,
+    # opaque clipped host view, collapsed panel.hidden, sensor-shadow query cache, 60Hz min floor, refresh echo guard.
+    assert 'LF27OptimizePackageLayers' in pkg
+    assert 'layer.shouldRasterize = NO;' in pkg
+    assert 'rep.instanceCount = 12;' in pkg
+    assert 'LF27.BeamBackdropDisabled' in pkg
+    assert '_view.clipsToBounds = YES;' in pkg and '_view.layer.masksToBounds = YES;' in pkg
+    assert 'view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;' in panel
+    assert 'CAFrameRateRangeMake(60.0f,' in anim
+    assert 'CAFrameRateRangeMake(60.0f, 120.0f, 120.0f)' in body(source, 'static void LF27ConfigureFluidBehavior(id behavior, double response, double damping)')
+    assert 'self.sensorShadowQueried' in layout
+    refresh_body = body(source, '- (void)refresh')
+    assert 'self.applyingPanelWrite = YES;' in refresh_body and 'self.suppressHardwareRefreshUntil' in refresh_body
 
 
 def main():

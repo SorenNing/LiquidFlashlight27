@@ -1,31 +1,10 @@
 COMMAND: /usr/bin/clang-19 --no-default-config -target arm64-apple-ios17.2.1 -isysroot /var/minis/shared/sdks/iPhoneOS16.5.sdk -stdlib=libc++ -nostdinc++ -isystem /var/minis/shared/sdks/iPhoneOS16.5.sdk/usr/include/c++/v1 -x objective-c++ -std=c++17 -fobjc-arc -fblocks -fsyntax-only -Wall -Wextra -Werror -Wno-deprecated-declarations -ferror-limit=0 -I /var/minis/workspace/LiquidFlashlight27/frontend /var/minis/workspace/LiquidFlashlight27/frontend/LF27NativeAnimator.mm
-STARTED_UTC: 2026-12-07T00:04:26.550870+00:00
+STARTED_UTC: 2026-12-08T04:15:59.656699+00:00
 TIMEOUT_SECONDS: 120
-STATUS: FAIL
-EXIT_CODE: 1
-DURATION_SECONDS: 70.466
+STATUS: PASS
+EXIT_CODE: 0
+DURATION_SECONDS: 31.913
 STDOUT:
 
 STDERR:
-terminate called after throwing an instance of 'std::bad_alloc'
-  what():  std::bad_alloc
-PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.
-Stack dump:
-0.	Program arguments: /usr/bin/clang-19 --no-default-config -target arm64-apple-ios17.2.1 -isysroot /var/minis/shared/sdks/iPhoneOS16.5.sdk -stdlib=libc++ -nostdinc++ -isystem /var/minis/shared/sdks/iPhoneOS16.5.sdk/usr/include/c++/v1 -x objective-c++ -std=c++17 -fobjc-arc -fblocks -fsyntax-only -Wall -Wextra -Werror -Wno-deprecated-declarations -ferror-limit=0 -I /var/minis/workspace/LiquidFlashlight27/frontend /var/minis/workspace/LiquidFlashlight27/frontend/LF27NativeAnimator.mm
-1.	/var/minis/shared/sdks/iPhoneOS16.5.sdk/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:26:2: current parser token 'import'
-clang-19: error: clang frontend command failed with exit code 134 (use -v to see invocation)
-Alpine clang version 19.1.4
-Target: arm64-apple-ios17.2.1
-Thread model: posix
-InstalledDir: /usr/lib/llvm19/bin
-clang-19: note: diagnostic msg: 
-********************
-
-PLEASE ATTACH THE FOLLOWING FILES TO THE BUG REPORT:
-Preprocessed source(s) and associated run script(s) are located at:
-clang-19: note: diagnostic msg: /tmp/LF27NativeAnimator-06363f.mm
-clang-19: note: diagnostic msg: /tmp/LF27NativeAnimator-06363f.sh
-clang-19: note: diagnostic msg: 
-
-********************
 

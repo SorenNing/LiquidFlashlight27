@@ -2,11 +2,11 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-07T00:04:26.550870+00:00",
+    "started_utc": "2026-12-08T04:15:59.656699+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 70.466,
-    "status": "FAIL",
-    "exit_code": 1,
+    "duration_seconds": 31.913,
+    "status": "PASS",
+    "exit_code": 0,
     "command": [
       "/usr/bin/clang-19",
       "--no-default-config",
@@ -34,17 +34,17 @@
       "/var/minis/workspace/LiquidFlashlight27/frontend/LF27NativeAnimator.mm"
     ],
     "stdout_bytes": 0,
-    "stderr_bytes": 1460,
+    "stderr_bytes": 0,
     "log": "frontend/validation/LF27NativeAnimator-arm64.log"
   },
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-07T00:05:37.075829+00:00",
+    "started_utc": "2026-12-08T04:16:31.587150+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 122.078,
-    "status": "TIMEOUT",
-    "exit_code": null,
+    "duration_seconds": 49.434,
+    "status": "PASS",
+    "exit_code": 0,
     "command": [
       "/usr/bin/clang-19",
       "--no-default-config",
@@ -78,11 +78,11 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-07T00:07:39.187424+00:00",
+    "started_utc": "2026-12-08T04:17:21.032847+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 123.159,
-    "status": "TIMEOUT",
-    "exit_code": null,
+    "duration_seconds": 48.987,
+    "status": "PASS",
+    "exit_code": 0,
     "command": [
       "/usr/bin/clang-19",
       "--no-default-config",
@@ -116,9 +116,9 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-07T00:09:44.700783+00:00",
+    "started_utc": "2026-12-08T04:18:10.036367+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 58.945,
+    "duration_seconds": 36.173,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -154,9 +154,9 @@
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-07T00:10:43.694279+00:00",
+    "started_utc": "2026-12-08T04:18:46.221002+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 54.811,
+    "duration_seconds": 46.47,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -192,11 +192,11 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-07T00:11:38.526773+00:00",
+    "started_utc": "2026-12-08T04:19:32.701857+00:00",
     "timeout_seconds": 120,
-    "duration_seconds": 126.874,
-    "status": "TIMEOUT",
-    "exit_code": null,
+    "duration_seconds": 32.502,
+    "status": "PASS",
+    "exit_code": 0,
     "command": [
       "/usr/bin/clang-19",
       "--no-default-config",

@@ -83,6 +83,7 @@ using namespace LF27ABI;
 @property(nonatomic) CFAbsoluteTime lastOutsetInvalidateTime;
 @property(nonatomic) CGRect lastShadowBounds;
 @property(nonatomic) BOOL lastSensorShadowVisible;
+@property(nonatomic) BOOL sensorShadowQueried;
 @property(nonatomic,weak) UIView *cachedLeadingView;
 @property(nonatomic) BOOL sensorHostResolved;
 @property(nonatomic,weak) id sensorHost;
@@ -204,6 +205,8 @@ static unsigned long long gLF27SettingsSpringHits;
 static unsigned long long gLF27CornerRadiusHits;
 static unsigned long long gLF27PanBegins;
 static unsigned long long gLF27OutsideDismisses;
+static unsigned long long gLF27RefreshHits;
+static unsigned long long gLF27ExpandHits;
 static Ivar gIvarAVCResizePan;
 static Ivar gIvarAVCLongPress;
 
@@ -392,7 +395,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.8";
+        d[@"version"] = @"0.1.9";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -400,6 +403,8 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
         d[@"cornerRadiusHits"] = @(gLF27CornerRadiusHits);
         d[@"panBegins"] = @(gLF27PanBegins);
         d[@"outsideDismisses"] = @(gLF27OutsideDismisses);
+        d[@"refreshHits"] = @(gLF27RefreshHits);
+        d[@"expandHits"] = @(gLF27ExpandHits);
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
         if (gManager) {
@@ -487,7 +492,7 @@ static void LF27ConfigureFluidBehavior(id behavior, double response, double damp
     if (object(behavior, "setRetargetImpulse:", "v", {"d"}))
         ((void(*)(id, SEL, double))objc_msgSend)(behavior, sel_registerName("setRetargetImpulse:"), 0.0);
     if (object(behavior, "setFrameRateRange:highFrameRateReason:", "v", {@encode(CAFrameRateRange), "I"})) {
-        CAFrameRateRange range = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
+        CAFrameRateRange range = CAFrameRateRangeMake(60.0f, 120.0f, 120.0f);
         ((void(*)(id, SEL, CAFrameRateRange, unsigned int))objc_msgSend)(
             behavior, sel_registerName("setFrameRateRange:highFrameRateReason:"), range, (unsigned int)1703937);
     }
@@ -1465,11 +1470,12 @@ static bool LF27CreateElementClass(NSString **outError) {
         if (!self.transitioning) {
             BOOL canShow = expanded && self.panel.isReady && self.panel.available && !suppressed;
             if (self.panel.isReady && self.panel.expanded != canShow) {
+                if (canShow) ++gLF27ExpandHits;
                 self.settingLayout = YES;
                 [self.panel setExpanded:canShow];
                 self.settingLayout = NO;
             }
-            panel.hidden = !self.panel.isReady || !self.panel.available || suppressed;
+            panel.hidden = !canShow;
             panel.alpha = canShow ? 1.0 : 0.0;
             panel.userInteractionEnabled = canShow;
             self.cachedLeadingView.alpha = expanded ? 0.0 : 1.0;
@@ -1482,10 +1488,12 @@ static bool LF27CreateElementClass(NSString **outError) {
                 self.lastShadowBounds = CGRectZero;
                 [self.panel setSensorShadowApertureFrame:CGRectZero visible:NO];
             }
+            self.sensorShadowQueried = NO;
             return;
         }
 
-        if (self.lastSensorShadowVisible && CGRectEqualToRect(bounds, self.lastShadowBounds)) return;
+        if (self.sensorShadowQueried && CGRectEqualToRect(bounds, self.lastShadowBounds)) return;
+        self.sensorShadowQueried = YES;
         self.lastShadowBounds = bounds;
 
         if (!self.sensorHostResolved) {
@@ -1962,7 +1970,16 @@ static id LF27ApertureController(void) {
             } else if (on && LF27ActiveRegistration() && !self.coveragePublished) {
                 if (LF27PublishBeamWidth(self.width, true)) {
                     self.coveragePublished = YES;
-                    if (backendBound) [self setBrightness:brightness];
+                    if (backendBound) {
+                        ++gLF27RefreshHits;
+                        self.suppressHardwareRefreshUntil = NSProcessInfo.processInfo.systemUptime + 0.18;
+                        self.applyingPanelWrite = YES;
+                        @try {
+                            [self setBrightness:brightness];
+                        } @finally {
+                            self.applyingPanelWrite = NO;
+                        }
+                    }
                 }
             }
             if ((rising || newRegistration) && !suppressed && !self.state.alertAssertion) [self.state alert];

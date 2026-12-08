@@ -21,7 +21,41 @@
 static NSError *LF27Error(NSString *text);
 static const char *LF27Unqualified(const char *t);
 static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments);
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel);
 static NSString *gLF27VerifiedBundlePath;
+
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel) {
+    if (!layer) return;
+    if (layer.shouldRasterize) {
+        layer.shouldRasterize = NO;
+    }
+    if (replicatorClass && [layer isKindOfClass:replicatorClass]) {
+        CAReplicatorLayer *rep = (CAReplicatorLayer *)layer;
+        if (rep.instanceCount > 12) {
+            rep.instanceCount = 12;
+            rep.instanceTransform = CATransform3DMakeRotation((CGFloat)(M_PI / 12.0), 0.0, 1.0, 0.0);
+        }
+    }
+    if (backdropClass && [layer isKindOfClass:backdropClass]) {
+        if ([layer respondsToSelector:setEnabledSel]) {
+            IMP imp = [layer methodForSelector:setEnabledSel];
+            ((void(*)(id, SEL, BOOL))imp)(layer, setEnabledSel, NO);
+        }
+        if ([layer respondsToSelector:setGroupNameSel]) {
+            IMP imp = [layer methodForSelector:setGroupNameSel];
+            NSString *group = (layer == indicatorLayer) ? @"LF27.IndicatorDisabled" : @"LF27.BeamBackdropDisabled";
+            ((void(*)(id, SEL, NSString *))imp)(layer, setGroupNameSel, group);
+        }
+        layer.filters = nil;
+        if (layer != indicatorLayer) {
+            layer.hidden = YES;
+            layer.opacity = 0.0f;
+        }
+    }
+    for (CALayer *child in layer.sublayers) {
+        LF27OptimizePackageLayers(child, indicatorLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel);
+    }
+}
 
 static NSError *LF27Error(NSString *text) {
     return [NSError errorWithDomain:@"LF27Frontend" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
@@ -177,6 +211,14 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _flashlightImageLayer = layers[@"flashlightImage"];
         _wideRainbowDimmerLayer = layers[@"widerainbowdimmer"];
         _middleGlowDimmerLayer = layers[@"middleglowDimmer"];
+        _view.clipsToBounds = YES;
+        _view.layer.masksToBounds = YES;
+        LF27OptimizePackageLayers(_view.layer,
+                                  _indicatorLayer,
+                                  NSClassFromString(@"CABackdropLayer"),
+                                  CAReplicatorLayer.class,
+                                  sel_registerName("setEnabled:"),
+                                  sel_registerName("setGroupName:"));
         _view.userInteractionEnabled = NO;
         _ready = YES;
 

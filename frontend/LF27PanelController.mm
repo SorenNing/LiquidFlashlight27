@@ -110,9 +110,9 @@
 }
 - (void)loadView {
     LF27PanelView *view=[[LF27PanelView alloc] initWithFrame:CGRectMake(0,0,LF27::preferredWidth,LF27::preferredHeight)];
-    // Clear background so the 72pt continuous-rounded SystemAperture container defines the dark pill silhouette.
-    view.backgroundColor=UIColor.clearColor;view.clipsToBounds=NO;self.view=view;
+    view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;self.view=view;
     if(!self.isReady){view.hidden=YES;view.userInteractionEnabled=NO;return;}
+    _package.packageView.clipsToBounds=YES;
     view.package=_package.packageView;[view addSubview:_package.packageView];
     _pan=[[LF27ZeroDelayPan alloc] initWithTarget:self action:@selector(pan:)];
     _pan.minimumNumberOfTouches=1;_pan.maximumNumberOfTouches=1;
