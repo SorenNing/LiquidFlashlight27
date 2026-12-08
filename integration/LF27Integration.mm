@@ -395,7 +395,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.9";
+        d[@"version"] = @"0.1.10";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);

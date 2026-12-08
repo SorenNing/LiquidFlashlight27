@@ -1,9 +1,9 @@
 COMMAND: /usr/bin/clang-19 --no-default-config -target arm64e-apple-ios17.2.1 -isysroot /var/minis/shared/sdks/iPhoneOS16.5.sdk -stdlib=libc++ -nostdinc++ -isystem /var/minis/shared/sdks/iPhoneOS16.5.sdk/usr/include/c++/v1 -x objective-c++ -std=c++17 -fobjc-arc -fblocks -fsyntax-only -Wall -Wextra -Werror -Wno-deprecated-declarations -ferror-limit=0 -I /var/minis/workspace/LiquidFlashlight27/frontend /var/minis/workspace/LiquidFlashlight27/frontend/LF27PanelController.mm
-STARTED_UTC: 2026-12-08T04:19:32.701857+00:00
+STARTED_UTC: 2026-12-08T09:30:29.396151+00:00
 TIMEOUT_SECONDS: 120
 STATUS: PASS
 EXIT_CODE: 0
-DURATION_SECONDS: 32.502
+DURATION_SECONDS: 53.546
 STDOUT:
 
 STDERR:

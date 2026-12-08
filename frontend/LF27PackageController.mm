@@ -21,19 +21,19 @@
 static NSError *LF27Error(NSString *text);
 static const char *LF27Unqualified(const char *t);
 static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSString *> *arguments);
-static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel);
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel);
 static NSString *gLF27VerifiedBundlePath;
 
-static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel) {
+static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, CALayer *ticksringLayer, Class backdropClass, Class replicatorClass, SEL setEnabledSel, SEL setGroupNameSel) {
     if (!layer) return;
     if (layer.shouldRasterize) {
         layer.shouldRasterize = NO;
     }
-    if (replicatorClass && [layer isKindOfClass:replicatorClass]) {
+    if (replicatorClass && [layer isKindOfClass:replicatorClass] && layer != ticksringLayer) {
         CAReplicatorLayer *rep = (CAReplicatorLayer *)layer;
-        if (rep.instanceCount > 12) {
-            rep.instanceCount = 12;
-            rep.instanceTransform = CATransform3DMakeRotation((CGFloat)(M_PI / 12.0), 0.0, 1.0, 0.0);
+        if (rep.instanceCount > 24) {
+            rep.instanceCount = 24;
+            rep.instanceTransform = CATransform3DMakeRotation((CGFloat)(M_PI / 24.0), 0.0, 1.0, 0.0);
         }
     }
     if (backdropClass && [layer isKindOfClass:backdropClass]) {
@@ -47,13 +47,31 @@ static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, C
             ((void(*)(id, SEL, NSString *))imp)(layer, setGroupNameSel, group);
         }
         layer.filters = nil;
-        if (layer != indicatorLayer) {
+        if (layer == indicatorLayer) {
+            BOOL hasBoost = NO;
+            for (CALayer *sub in layer.sublayers) {
+                if ([sub.name isEqualToString:@"LF27IndicatorBoost"]) {
+                    hasBoost = YES;
+                    break;
+                }
+            }
+            if (!hasBoost) {
+                CALayer *boost = [CALayer layer];
+                boost.name = @"LF27IndicatorBoost";
+                boost.frame = layer.bounds;
+                boost.backgroundColor = [UIColor whiteColor].CGColor;
+                boost.opacity = 0.58f;
+                boost.zPosition = -1.0f;
+                boost.actions = @{@"bounds": NSNull.null, @"position": NSNull.null, @"opacity": NSNull.null};
+                [layer insertSublayer:boost atIndex:0];
+            }
+        } else {
             layer.hidden = YES;
             layer.opacity = 0.0f;
         }
     }
     for (CALayer *child in layer.sublayers) {
-        LF27OptimizePackageLayers(child, indicatorLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel);
+        LF27OptimizePackageLayers(child, indicatorLayer, ticksringLayer, backdropClass, replicatorClass, setEnabledSel, setGroupNameSel);
     }
 }
 
@@ -215,10 +233,12 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
         _view.layer.masksToBounds = YES;
         LF27OptimizePackageLayers(_view.layer,
                                   _indicatorLayer,
+                                  _ticksringLayer,
                                   NSClassFromString(@"CABackdropLayer"),
                                   CAReplicatorLayer.class,
                                   sel_registerName("setEnabled:"),
                                   sel_registerName("setGroupName:"));
+        _spreadBeamLayer.opacity = 0.115f;
         _view.userInteractionEnabled = NO;
         _ready = YES;
 
@@ -330,10 +350,11 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
             _wideRainbowLayer.opacity = b.rainbowOpacity;
             _wideRainbowLayer.position = CGPointMake(237.6717, LF27::mix(width, 390, 312));
             _spreadBeamLayer.transform = CATransform3DMakeScale(b.spreadX, b.spreadY, b.spreadZ);
-            _straightBeamLayer.opacity = b.straightOpacity;
+            _straightBeamLayer.opacity = (float)fmin(1.0, b.straightOpacity * 1.85);
             _straightBeamLayer.affineTransform = CGAffineTransformMakeScale(b.straightX, b.straightY);
-            _rainLLayer.opacity = b.rainOpacity;
-            _rainRLayer.opacity = b.rainOpacity;
+            double boostedRainOpacity = fmin(1.0, b.rainOpacity * 3.0);
+            _rainLLayer.opacity = (float)boostedRainOpacity;
+            _rainRLayer.opacity = (float)boostedRainOpacity;
             _rainLLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainLeftDegrees), CGAffineTransformMakeScale(3.56, 3.56));
             _rainRLayer.affineTransform = CGAffineTransformConcat(rotation(b.rainRightDegrees), CGAffineTransformMakeScale(3.56, 3.56));
             _arcCropLeft.affineTransform = rotation(d.leftDegrees);
@@ -348,7 +369,7 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
             _straightDimmerLayer.opacity = b.beamDimmer;
             _rainLDimmerLayer.opacity = b.rainDimmer;
             _rainRDimmerLayer.opacity = b.rainDimmer;
-            _flashlightImageLayer.opacity = b.flashlightOpacity;
+            _flashlightImageLayer.opacity = (float)fmin(1.0, b.flashlightOpacity * 1.65);
             _wideRainbowDimmerLayer.opacity = b.rainbowDimmer;
             _middleGlowDimmerLayer.opacity = b.middleDimmer;
             _lastIntensityForDimmer = intensity;

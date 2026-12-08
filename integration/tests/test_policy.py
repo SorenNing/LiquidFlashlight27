@@ -210,13 +210,20 @@ def source_contracts():
     assert '0.96, 0.065' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.9' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.10' in ctl
 
-    # 0.1.9 contracts: eliminate CABackdropLayer global screen capture / giant shouldRasterize / 36x replicator overdraw,
-    # opaque clipped host view, collapsed panel.hidden, sensor-shadow query cache, 60Hz min floor, refresh echo guard.
+    # 0.1.9+0.1.10 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
+    # collapsed panel.hidden / sensor-shadow query cache / 60Hz min floor / refresh echo guard,
+    # while restoring luminous beam, rainbow, glyph and indicator brightness without live backdrop capture.
     assert 'LF27OptimizePackageLayers' in pkg
     assert 'layer.shouldRasterize = NO;' in pkg
-    assert 'rep.instanceCount = 12;' in pkg
+    assert 'layer != ticksringLayer' in pkg
+    assert 'rep.instanceCount = 24;' in pkg
+    assert '_spreadBeamLayer.opacity = 0.115f;' in pkg
+    assert 'LF27IndicatorBoost' in pkg
+    assert 'b.straightOpacity * 1.85' in pkg
+    assert 'b.rainOpacity * 3.0' in pkg
+    assert 'b.flashlightOpacity * 1.65' in pkg
     assert 'LF27.BeamBackdropDisabled' in pkg
     assert '_view.clipsToBounds = YES;' in pkg and '_view.layer.masksToBounds = YES;' in pkg
     assert 'view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;' in panel
