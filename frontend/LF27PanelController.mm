@@ -268,10 +268,10 @@
     }
     _hasUnitPreferredSize=NO;
     CFTimeInterval now=CACurrentMediaTime();
-    if(_active && (now-_lastSizeUpdateTime)<0.016)return;
+    if(_active && (now-_lastSizeUpdateTime)<0.050)return;
     LF27::Size s=LF27::stretched(point,_settings);
     CGSize next=CGSizeMake(round(s.width*scale)/scale,round(s.height*scale)/scale);
-    CGFloat threshold=_active?1.5:0.5;
+    CGFloat threshold=_active?2.5:0.5;
     // Avoid firing KVO and SpringBoard SystemAperture relayouts at 120Hz when size is unchanged.
     if(fabs(next.width-prev.width)>=threshold || fabs(next.height-prev.height)>=threshold){
         self.preferredContentSize=next;
@@ -326,7 +326,12 @@
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)b {
     if(a!=_pan || !_expanded || !b || b==_pan)return NO;
-    return [b isKindOfClass:UIPanGestureRecognizer.class] || [b isKindOfClass:UILongPressGestureRecognizer.class];
+    return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)b {
+    (void)b;
+    if(a==_pan && _expanded)return NO;
+    return NO;
 }
 - (void)pan:(UIPanGestureRecognizer *)pan {
     if(!NSThread.isMainThread||!self.isReady||!_expanded||pan!=_pan)return;

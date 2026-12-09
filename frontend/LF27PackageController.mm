@@ -68,12 +68,30 @@ static void LF27OptimizePackageLayers(CALayer *layer, CALayer *indicatorLayer, C
     if (layer.allowsEdgeAntialiasing && !preserveEdgeAA) {
         layer.allowsEdgeAntialiasing = NO;
     }
+    if (layer.allowsGroupOpacity && layer.sublayers.count == 0 && !(backdropClass && [layer isKindOfClass:backdropClass])) {
+        layer.allowsGroupOpacity = NO;
+    }
+    if (lname && [lname isEqualToString:@"shadow by itself-v3b.png"] && layer.opacity <= 0.001f) {
+        layer.hidden = YES;
+    }
+    if (lname && [lname isEqualToString:@"contents"] && layer.filters.count > 0) {
+        @try {
+            for (id flt in layer.filters) {
+                if ([flt respondsToSelector:@selector(setValue:forKey:)]) {
+                    id type = [flt valueForKey:@"type"];
+                    if ([type isKindOfClass:NSString.class] && [(NSString *)type isEqualToString:@"gaussianBlur"]) {
+                        [flt setValue:@"low" forKey:@"inputQuality"];
+                    }
+                }
+            }
+        } @catch (NSException *) {}
+    }
     LF27RelaxTransitionFrameRates(layer, stateTransitionsSel, elementsSel, animationSel, rangeSel, setRangeSel, rangeValid);
     if (replicatorClass && [layer isKindOfClass:replicatorClass] && layer != ticksringLayer) {
         CAReplicatorLayer *rep = (CAReplicatorLayer *)layer;
-        if (rep.instanceCount > 24) {
-            rep.instanceCount = 24;
-            rep.instanceTransform = CATransform3DMakeRotation((CGFloat)(M_PI / 24.0), 0.0, 1.0, 0.0);
+        if (rep.instanceCount > 16) {
+            rep.instanceCount = 16;
+            rep.instanceTransform = CATransform3DMakeRotation((CGFloat)(M_PI / 16.0), 0.0, 1.0, 0.0);
         }
     }
     if (backdropClass && [layer isKindOfClass:backdropClass]) {
@@ -289,7 +307,7 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
                                   sel_registerName("preferredFrameRateRange"),
                                   sel_registerName("setPreferredFrameRateRange:"),
                                   caRangeABI);
-        _spreadBeamLayer.opacity = 0.115f;
+        _spreadBeamLayer.opacity = 0.165f;
         _view.userInteractionEnabled = NO;
         _ready = YES;
 
@@ -359,8 +377,8 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
 
     BOOL expandingFromCollapsed = (!_rootStatePrimed || _rootStateEnum == LF27::RootState::Collapsed);
     if (!expandingFromCollapsed && nextRoot == _rootStateEnum && touching == _touchingCached &&
-        _hasAppliedGeometry && fabs(intensity - _lastAppliedIntensity) < 1e-4 &&
-        fabs(width - _lastAppliedWidth) < 1e-4) {
+        _hasAppliedGeometry && fabs(intensity - _lastAppliedIntensity) < 5e-4 &&
+        fabs(width - _lastAppliedWidth) < 5e-4) {
         return YES;
     }
     NSString *rootState = @"State 1";
@@ -386,8 +404,8 @@ static BOOL LF27ABI(Class cls, NSString *name, const char *result, NSArray<NSStr
     }
 
     BOOL firstApply = !_hasAppliedGeometry;
-    BOOL widthChanged = firstApply || fabs(width - _lastWidthForGeom) >= 1e-4;
-    BOOL intensityChanged = firstApply || fabs(intensity - _lastIntensityForDimmer) >= 1e-4;
+    BOOL widthChanged = firstApply || fabs(width - _lastWidthForGeom) >= 5e-4;
+    BOOL intensityChanged = firstApply || fabs(intensity - _lastIntensityForDimmer) >= 5e-4;
     LF27::Indicator d = LF27::indicator(p);
     if (widthChanged || intensityChanged) {
         LF27::Beam b = LF27::beam(p);

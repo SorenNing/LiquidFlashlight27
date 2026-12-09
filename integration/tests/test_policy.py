@@ -207,24 +207,26 @@ def source_contracts():
     assert 'LF27CancelPendingHWWrites()' in body(source, '- (void)panelRequestedPower:(BOOL)on')
     assert 'LF27CancelPendingHWWrites()' in body(source, '- (void)dropElement:(NSString *)reason')
     assert 'gCachedApertureController' in ap
-    assert '0.96, 0.065' in anim
+    assert '0.92, 0.11' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.12' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.13' in ctl
 
-    # 0.1.9+0.1.10+0.1.11 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
-    # collapsed panel.hidden / sensor-shadow query cache / 60Hz min floor / refresh echo guard /
-    # non-vector allowsEdgeAntialiasing off / stateTransitions frame-rate relax / settled-tail CATransaction guard /
-    # cached panel scale & unit size / async debounce timer flush / 30Hz drag HW coalescing / drag-safe capture,
-    # while preserving luminous beam, rainbow, glyph and indicator brightness without live backdrop capture.
+    # 0.1.9+0.1.10+0.1.11+0.1.13 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
+    # collapsed panel.hidden / sensor-shadow query cache & drag fast-path / 80-120Hz active ProMotion floor / refresh echo guard /
+    # non-vector allowsEdgeAntialiasing off / leaf allowsGroupOpacity off / low-quality 2px mask blur / 16-instance luminance-matched beam /
+    # stateTransitions frame-rate relax / settled-tail CATransaction guard / cached panel scale & unit size / async debounce timer flush /
+    # 22Hz drag HW coalescing with deadband / drag-safe capture, while preserving luminous beam, rainbow, glyph and indicator brightness.
     assert 'LF27OptimizePackageLayers' in pkg
     assert 'layer.shouldRasterize = NO;' in pkg
     assert 'layer.allowsEdgeAntialiasing = NO;' in pkg
+    assert 'layer.allowsGroupOpacity = NO;' in pkg
+    assert 'inputQuality' in pkg
     assert 'LF27RelaxTransitionFrameRates' in pkg
     assert 'if (widthChanged || intensityChanged)' in pkg
     assert 'layer != ticksringLayer' in pkg
-    assert 'rep.instanceCount = 24;' in pkg
-    assert '_spreadBeamLayer.opacity = 0.115f;' in pkg
+    assert 'rep.instanceCount = 16;' in pkg
+    assert '_spreadBeamLayer.opacity = 0.165f;' in pkg
     assert 'LF27IndicatorBoost' in pkg
     assert 'b.straightOpacity * 1.85' in pkg
     assert 'b.rainOpacity * 3.0' in pkg
@@ -233,29 +235,40 @@ def source_contracts():
     assert '_view.clipsToBounds = YES;' in pkg and '_view.layer.masksToBounds = YES;' in pkg
     assert 'view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;' in panel
     assert '_cachedDisplayScale' in panel and '_hasUnitPreferredSize' in panel
-    assert 'minimumFrameRate=60' in (ROOT / 'frontend/LF27Math.hpp').read_text()
-    assert 'CAFrameRateRangeMake(60.0f,' in anim
-    assert 'CAFrameRateRangeMake(60.0f, 120.0f, 120.0f)' in body(source, 'static void LF27ConfigureFluidBehavior(id behavior, double response, double damping)')
+    assert 'minimumFrameRate=80' in (ROOT / 'frontend/LF27Math.hpp').read_text()
+    assert 'CAFrameRateRangeMake(st.minimumFrameRate,' in anim
+    assert 'CAFrameRateRangeMake(80.0f, 120.0f, 120.0f)' in body(source, 'static void LF27ConfigureFluidBehavior(id behavior, double response, double damping)')
     assert 'self.sensorShadowQueried' in layout
+    assert 'if(self.panel.isInteracting&&!self.transitioning)return;' in layout
     refresh_body = body(source, '- (void)refresh')
     assert 'self.applyingPanelWrite = YES;' in refresh_body and 'self.suppressHardwareRefreshUntil' in refresh_body
     assert 'flushTorchStateAsync' in body(source, '- (void)scheduleTorchStateSave')
     assert 'gHWWorkerScheduled' in body(source, '- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width')
+    assert 'gHWLastCommittedIntensity' in body(source, '- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width')
     assert 'self.state.panel.isInteracting' in body(source, '- (void)panelRequestedIntensity:(double)intensity width:(double)width')
 
-    # 0.1.12 contracts: detached minimal-orb tap-to-expand + landscape centering/hitTest/sensor-shadow fix.
+    # 0.1.12+0.1.13 contracts: detached minimal-orb tap-to-expand + window-level hitTest bypass + setHitTestingEnabled guard +
+    # ancestor allowsHitTesting activation + snapshot view guard + full AVC gesture cancellation + landscape centering/sensor-shadow fix.
     assert 'LF27AVCHandleContainerTapAction' in source and '_handleContainerTapAction:' in source
     assert 'LF27EVCHandleTap' in source and 'LF27EVCSuperHandleTap' in source and 'handleTap:' in source
     assert 'LF27EVCHandleElementTap' in source and 'handleElementTap:' in source
+    assert 'LF27EVCInsertSnapshotView' in source and '_insertSnapshotView:' in source
     assert 'LF27ElementViewHitTest' in source and 'SAUIElementView' in source and 'hitTest:withEvent:' in source
     assert 'LF27ContainerViewHitTest' in source and 'SBSystemApertureContainerView' in source
+    assert 'LF27ContainerSetHitTestingEnabled' in source and 'setHitTestingEnabled:' in source
+    assert 'LF27ApertureWindowHitTest' in source and 'SBSystemApertureWindow' in source
+    assert 'LF27EnsureExpandedInteractionReady' in source and 'setAllowsHitTesting:' in source
+    assert 'LF27AVCHandleContainerResizeGesture' in source and '_handleContainerResizeGesture:' in source
+    assert 'LF27AVCHandleContainerDefaultPressGesture' in source and '_handleContainerDefaultPressGesture:' in source
+    assert 'LF27AVCHandleInteractionLongPress' in source and '_handleInteractionLongPress:' in source
     assert 'LF27FindApertureContainer' in source and 'SBSystemApertureContainerView' in source
     assert 'LF27VisibleCenterInContainer' in source and 'LF27IsLandscapeContainer' in source
     assert 'fmin(size.width, size.height) > 150.0' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
     assert 'fmin(b.size.width, b.size.height) > 150.0' in body(source, 'static double LF27ContainerDescCornerRadius(id self, SEL cmd)')
     assert 'SAUIElementViewController' in source and 'SAUILayoutSpecifyingElementViewController' in source
-    assert 'd[@"version"] = @"0.1.12";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
-    assert 'd[@"version"] = @"0.1.12";' in (ROOT / 'src/LF27Entry.mm').read_text()
+    assert 'd[@"version"] = @"0.1.13";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
+    assert 'd[@"windowHitPasses"]' in source and 'd[@"containerHitPasses"]' in source and 'd[@"hitTestForces"]' in source
+    assert 'd[@"version"] = @"0.1.13";' in (ROOT / 'src/LF27Entry.mm').read_text()
     tap_body = body(source, '- (void)tap:(UITapGestureRecognizer *)tap')
     assert '[self expandFromUserTap];' in tap_body and 'dismissExpanded' not in tap_body
     expand_tap_body = body(source, '- (void)expandFromUserTap')
@@ -266,9 +279,9 @@ def source_contracts():
     dismiss_body = body(source, '- (void)dismissExpanded:(NSString *)reason')
     assert 'gSelSetPreferredLayoutModeReason' in dismiss_body and '2LL, 3LL' in dismiss_body
     trans_body = body(source, '- (void)applyTransitionLayoutInContainer:(UIView *)container targetSize:(CGSize)size expanding:(BOOL)expanding')
-    assert 'LF27VisibleCenterInContainer' in trans_body
+    assert 'LF27VisibleCenterInContainer' in trans_body and 'LF27EnsureExpandedInteractionReady' in trans_body
     assert 'self.cachedMinimalView.alpha' in trans_body and 'self.cachedMinimalView.userInteractionEnabled' in trans_body
-    assert 'LF27VisibleCenterInContainer' in layout and 'LF27IsLandscapeContainer' in layout
+    assert 'LF27VisibleCenterInContainer' in layout and 'LF27IsLandscapeContainer' in layout and 'LF27EnsureExpandedInteractionReady' in layout
     assert 'self.cachedMinimalView.alpha' in layout and 'self.cachedMinimalView.userInteractionEnabled' in layout
 
 

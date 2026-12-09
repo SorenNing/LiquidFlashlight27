@@ -84,7 +84,8 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
     id _vector, _behavior, _transformer;
     void (^_presentationCallback)(void);
     SEL _mutateSel, _presentationSel, _animateSel, _invalidateSel;
-    BOOL _ready, _vectorCanInvalidate, _transformerCanInvalidate;
+    BOOL _ready, _vectorCanInvalidate, _transformerCanInvalidate, _hasTarget;
+    double _lastTargetWidth, _lastTargetIntensity;
     NSError *_failureReason;
 }
 
@@ -164,12 +165,12 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
                     @"setTrackingDampingRatio:", @"setTrackingResponse:",
                     @"setTrackingRetargetImpulse:", @"setInertialProjectionDeceleration:",
                 ];
-                // Keep release spring identical to 27.3, while tightening tracking response (0.065s / 0.96 damping)
-                // so 2D finger drags stay tightly locked to the finger at 120Hz instead of lagging 377ms behind.
+                // Keep release spring identical to 27.3; use 0.11s / 0.92 damping / 0.015 impulse for tracking
+                // to smooth touch-interval jitter at 80-120Hz without sluggish 377ms lag or start-stop micro-stutter.
                 double values[] = {
                     st.dampingRatio, st.response, st.retargetImpulse,
-                    0.96, 0.065,
-                    0.0, st.inertialProjectionDeceleration,
+                    0.92, 0.11,
+                    0.015, st.inertialProjectionDeceleration,
                 };
                 for (NSUInteger n = 0; n < selectors.count; ++n)
                     [self applyOptionalDoubleSetting:selectors[n] value:values[n]];
@@ -177,7 +178,7 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
                 NSMethodSignature *fs = LF27Signature(_behavior, frameSetter, "v", @[@"{CAFrameRateRange=fff}", @"N"]);
                 if (fs) {
                     NSInvocation *fcall = LF27Invocation(_behavior, frameSetter, fs);
-                    CAFrameRateRange range = CAFrameRateRangeMake(60.0f, st.maximumFrameRate, st.preferredFrameRate);
+                    CAFrameRateRange range = CAFrameRateRangeMake(st.minimumFrameRate, st.maximumFrameRate, st.preferredFrameRate);
                     NSUInteger wideReason = st.highFrameRateReason;
                     unsigned int narrowReason = st.highFrameRateReason;
                     [fcall setArgument:&range atIndex:2];
@@ -278,6 +279,13 @@ static NSInvocation *LF27Invocation(id target, NSString *name, NSMethodSignature
 - (BOOL)setWidth:(double)width intensity:(double)intensity tracking:(BOOL)tracking animated:(BOOL)animated {
     if (!_ready || !NSThread.isMainThread) return NO;
     if (!std::isfinite(width) || !std::isfinite(intensity)) return [self fail:@"Non-finite native animation target"];
+    if (tracking && animated && _hasTarget &&
+        fabs(width - _lastTargetWidth) < 1e-4 && fabs(intensity - _lastTargetIntensity) < 1e-4) {
+        return YES;
+    }
+    _lastTargetWidth = width;
+    _lastTargetIntensity = intensity;
+    _hasTarget = YES;
     @try {
         __block BOOL mutationApplied = NO;
         void (^mutation)(double *) = ^(double *values) {

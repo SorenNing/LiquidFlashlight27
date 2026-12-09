@@ -2,9 +2,9 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T18:48:14.281754+00:00",
+    "started_utc": "2026-12-09T15:18:54.921641+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 177.335,
+    "duration_seconds": 49.728,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -40,9 +40,9 @@
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T18:51:11.633327+00:00",
+    "started_utc": "2026-12-09T15:19:44.670184+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 127.745,
+    "duration_seconds": 36.694,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -78,9 +78,9 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64",
-    "started_utc": "2026-12-08T18:53:19.395074+00:00",
+    "started_utc": "2026-12-09T15:20:21.380642+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 80.912,
+    "duration_seconds": 36.868,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -116,9 +116,9 @@
   {
     "source": "frontend/LF27NativeAnimator.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T18:54:40.336712+00:00",
+    "started_utc": "2026-12-09T15:20:58.274073+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 115.381,
+    "duration_seconds": 206.943,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -154,9 +154,9 @@
   {
     "source": "frontend/LF27PackageController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T18:56:35.730059+00:00",
+    "started_utc": "2026-12-09T15:24:25.247543+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 70.275,
+    "duration_seconds": 194.307,
     "status": "PASS",
     "exit_code": 0,
     "command": [
@@ -192,9 +192,9 @@
   {
     "source": "frontend/LF27PanelController.mm",
     "arch": "arm64e",
-    "started_utc": "2026-12-08T18:57:46.021824+00:00",
+    "started_utc": "2026-12-09T15:27:39.592919+00:00",
     "timeout_seconds": 300,
-    "duration_seconds": 57.21,
+    "duration_seconds": 151.508,
     "status": "PASS",
     "exit_code": 0,
     "command": [

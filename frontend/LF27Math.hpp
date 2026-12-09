@@ -15,7 +15,7 @@ struct Settings {
     double inertialProjectionDeceleration=.998, inertiaFactor=.12;
     double overshootClampFactor=.035, heightStretchFactor=.6, widthStretchFactor=.5;
     double persistenceDelay=.75, autoDismissalDelay=2;
-    float minimumFrameRate=60, maximumFrameRate=120, preferredFrameRate=120;
+    float minimumFrameRate=80, maximumFrameRate=120, preferredFrameRate=120;
     unsigned highFrameRateReason=0x110026;
 };
 constexpr double packageScale=3, preferredWidth=716.0/3, preferredHeight=1018.0/3;
