@@ -154,7 +154,7 @@ def source_contracts():
     assert 'panel.alpha=canShow?1.0:0.0;' in layout
     panel = (ROOT / 'frontend/LF27PanelController.mm').read_text()
     dismiss = re.sub(r'\s+', '', body(panel, '- (void)scheduleDismissIfOff'))
-    assert 'if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
+    assert 'if(!self.isReady||!_expanded||_active||_directActive||_touching||_model.intensity>=_settings.minimumIntensity)return;' in dismiss
 
     # Pure 27.3 lifecycle, real iOS 17 elastic spring injection, cross-window touch protection & minimum overhead contracts (0.1.7).
     install = body(source, 'static bool LF27InstallHooks(NSString **outError)')
@@ -210,7 +210,7 @@ def source_contracts():
     assert '0.92, 0.11' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.13' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.14' in ctl
 
     # 0.1.9+0.1.10+0.1.11+0.1.13 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
     # collapsed panel.hidden / sensor-shadow query cache & drag fast-path / 80-120Hz active ProMotion floor / refresh echo guard /
@@ -266,9 +266,12 @@ def source_contracts():
     assert 'fmin(size.width, size.height) > 150.0' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
     assert 'fmin(b.size.width, b.size.height) > 150.0' in body(source, 'static double LF27ContainerDescCornerRadius(id self, SEL cmd)')
     assert 'SAUIElementViewController' in source and 'SAUILayoutSpecifyingElementViewController' in source
-    assert 'd[@"version"] = @"0.1.13";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
+    assert 'd[@"version"] = @"0.1.14";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
     assert 'd[@"windowHitPasses"]' in source and 'd[@"containerHitPasses"]' in source and 'd[@"hitTestForces"]' in source
-    assert 'd[@"version"] = @"0.1.13";' in (ROOT / 'src/LF27Entry.mm').read_text()
+    assert 'd[@"sendEventBeganInside"]' in source and 'd[@"panReenables"]' in source and 'd[@"directTouchFallbacks"]' in source and 'd[@"crossWindowCaptures"]' in source
+    assert 'LF27AppSendEvent' in source and 'handleDirectTouchPhase:' in source and 'ensureInteractionReady' in source and 'setHitTestsAsOpaque:' in source
+    assert 'ensureInteractionReady' in panel and 'handleDirectTouchPhase:' in panel and 'didMoveToWindow' in panel
+    assert 'd[@"version"] = @"0.1.14";' in (ROOT / 'src/LF27Entry.mm').read_text()
     tap_body = body(source, '- (void)tap:(UITapGestureRecognizer *)tap')
     assert '[self expandFromUserTap];' in tap_body and 'dismissExpanded' not in tap_body
     expand_tap_body = body(source, '- (void)expandFromUserTap')

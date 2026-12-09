@@ -22,10 +22,15 @@
 @end
 @interface LF27PanelView : UIView
 @property(nonatomic,weak) UIView *package;
+@property(nonatomic,weak) LF27PanelController *controller;
 @end
 @implementation LF27PanelView
 - (CGSize)sizeThatFits:(CGSize)size {return CGSizeMake(LF27::preferredWidth,LF27::preferredHeight);}
 - (CGSize)intrinsicContentSize {return [self sizeThatFits:CGSizeZero];}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if(self.window)[self.controller ensureInteractionReady];
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.package.bounds=CGRectMake(0,0,716.0/3,1000.0/3);
@@ -56,12 +61,12 @@
     LF27AxisAccessibilityElement *_intensityAccessibility,*_widthAccessibility;
     LF27::Settings _settings;
     LF27::Point _model,_saved,_unconstrained;
-    CGPoint _touchOrigin;
-    CFTimeInterval _touchTime;
+    CGPoint _touchOrigin,_directLastPoint,_directVelocity;
+    CFTimeInterval _touchTime,_directLastTime;
     CFTimeInterval _lastSizeUpdateTime;
     CGFloat _cachedDisplayScale;
     double _direction;
-    BOOL _expanded,_available,_active,_touching,_presentedTouching,_suppressPresentation,_compatible,_emitting,_hasUnitPreferredSize;
+    BOOL _expanded,_available,_active,_directActive,_touching,_presentedTouching,_suppressPresentation,_compatible,_emitting,_hasUnitPreferredSize;
     NSError *_failureReason;
     CGRect _apertureFrame;BOOL _shadowVisible;
     NSTimer *_dismissTimer;
@@ -97,8 +102,11 @@
 - (BOOL)isReady {return _compatible&&_package.isReady&&_animator.isReady&&_available&&!_failureReason;}
 - (BOOL)readiness {return self.isReady;}
 - (BOOL)isExpanded {return _expanded;}
-- (BOOL)isInteracting {return _active||_touching;}
+- (BOOL)isInteracting {return _active||_touching||_directActive;}
 - (BOOL)available {return _available;}
+- (BOOL)panEnabled {return _pan.enabled;}
+- (BOOL)isPanActive {return _active;}
+- (NSInteger)panState {return (NSInteger)_pan.state;}
 - (NSError *)failureReason {
     if(_failureReason)return _failureReason;
     if(!_available)return [NSError errorWithDomain:@"LF27Frontend" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Flashlight is unavailable; panel refuses interaction"}];
@@ -106,11 +114,12 @@
 }
 - (void)reject:(NSString *)reason {
     if(!_failureReason)_failureReason=[NSError errorWithDomain:@"LF27Frontend" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];
-    _active=NO;_touching=NO;_pan.enabled=NO;[_dismissTimer invalidate];_dismissTimer=nil;
+    _active=NO;_directActive=NO;_touching=NO;_pan.enabled=NO;[_dismissTimer invalidate];_dismissTimer=nil;
     if(self.isViewLoaded){self.view.hidden=YES;self.view.userInteractionEnabled=NO;self.view.accessibilityElementsHidden=YES;}
 }
 - (void)loadView {
     LF27PanelView *view=[[LF27PanelView alloc] initWithFrame:CGRectMake(0,0,LF27::preferredWidth,LF27::preferredHeight)];
+    view.controller=self;
     view.backgroundColor=UIColor.blackColor;view.opaque=YES;view.clipsToBounds=YES;self.view=view;
     if(!self.isReady){view.hidden=YES;view.userInteractionEnabled=NO;return;}
     _package.packageView.clipsToBounds=YES;
@@ -146,16 +155,35 @@
 }
 - (void)cancelInteraction {
     // Disable only after clearing flags: UIKit may synchronously send Cancelled.
-    _active=NO;_touching=NO;_pan.enabled=NO;_unconstrained=_model;
+    _active=NO;_directActive=NO;_touching=NO;_pan.enabled=NO;_unconstrained=_model;
+}
+- (void)ensureInteractionReady {
+    if(!NSThread.isMainThread||!self.isReady)return;
+    if(_expanded){
+        if(self.isViewLoaded){
+            if(!self.view.userInteractionEnabled)self.view.userInteractionEnabled=YES;
+            if(_pan && _pan.view!=self.view)[self.view addGestureRecognizer:_pan];
+        }
+        if(_pan){
+            if(!_pan.enabled)_pan.enabled=YES;
+            if(!_active && !_touching && !_directActive && _pan.state!=UIGestureRecognizerStatePossible){
+                _pan.enabled=NO;
+                _pan.enabled=YES;
+            }
+        }
+    }
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    _pan.enabled=self.isReady&&_expanded;
+    [self ensureInteractionReady];
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    // Reparenting between rank-1 and rank-0 Dynamic Island containers can trigger viewWillDisappear:
+    // while _expanded stays YES; cancel any active touch without permanently stranding _pan.enabled=NO.
     [_dismissTimer invalidate];_dismissTimer=nil;
     [self cancelInteraction];
+    if(_expanded && self.isReady)_pan.enabled=YES;
     [self presentModelAnimated:NO tracking:NO];
 }
 - (void)invalidate {
@@ -177,7 +205,7 @@
     }
     if(!self.isReady)return;
     self.view.hidden=NO;self.view.userInteractionEnabled=YES;_pan.enabled=_expanded;
-    if(_active||_touching||_emitting)return; // Neither touch nor synchronous hardware echoes may replace the model.
+    if(_active||_directActive||_touching||_emitting)return; // Neither touch nor synchronous hardware echoes may replace the model.
     double hw=LF27::clamp(intensity,_settings.minimumHWIntensity,1);
     double ui=_settings.minimumIntensity+(hw-_settings.minimumHWIntensity)*(1-_settings.minimumIntensity)/(1-_settings.minimumHWIntensity);
     _model={LF27::clamp(width),on?ui:0};_unconstrained=_model;
@@ -268,10 +296,11 @@
     }
     _hasUnitPreferredSize=NO;
     CFTimeInterval now=CACurrentMediaTime();
-    if(_active && (now-_lastSizeUpdateTime)<0.050)return;
+    BOOL dragActive=_active||_directActive;
+    if(dragActive && (now-_lastSizeUpdateTime)<0.050)return;
     LF27::Size s=LF27::stretched(point,_settings);
     CGSize next=CGSizeMake(round(s.width*scale)/scale,round(s.height*scale)/scale);
-    CGFloat threshold=_active?2.5:0.5;
+    CGFloat threshold=dragActive?2.5:0.5;
     // Avoid firing KVO and SpringBoard SystemAperture relayouts at 120Hz when size is unchanged.
     if(fabs(next.width-prev.width)>=threshold || fabs(next.height-prev.height)>=threshold){
         self.preferredContentSize=next;
@@ -291,7 +320,7 @@
     } @finally {_emitting=NO;}
 }
 - (BOOL)toggle {
-    if(!NSThread.isMainThread||!self.isReady||!_expanded||_active||_touching||_emitting)return NO;
+    if(!NSThread.isMainThread||!self.isReady||!_expanded||_active||_directActive||_touching||_emitting)return NO;
     BOOL wasOn=_model.intensity>=_settings.minimumIntensity;
     if(wasOn){_saved=_model;_model.intensity=0;}else _model=_saved;
     _unconstrained=_model;_touching=NO;
@@ -302,7 +331,7 @@
     return [self toggle];
 }
 - (BOOL)accessibilityAdjustWidth:(BOOL)widthAxis increment:(BOOL)increment {
-    if(!NSThread.isMainThread||!self.isReady||!_expanded||_active||_touching||_emitting)return NO;
+    if(!NSThread.isMainThread||!self.isReady||!_expanded||_active||_directActive||_touching||_emitting)return NO;
     // Same clamp -> untracked native animation -> delegate route as recovered
     // _accessibilitySetTorchState: (0x22a72c370), with no new rendered UI.
     BOOL wasOn=_model.intensity>=_settings.minimumIntensity;
@@ -312,7 +341,7 @@
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     (void)touch;
-    if(!self.isReady||!_expanded||_emitting||recognizer!=_pan)return NO;
+    if(!self.isReady||!_expanded||_directActive||_emitting||recognizer!=_pan)return NO;
     [_dismissTimer invalidate];_dismissTimer=nil;
     id<LF27PanelControllerDelegate> delegate=self.delegate;
     if([delegate respondsToSelector:@selector(panelWillBeginInteraction)])
@@ -376,13 +405,61 @@
     [self presentModelAnimated:state==UIGestureRecognizerStateEnded tracking:NO];
     [self updatePreferredSize:_model];[self emitModelWithPreviousPower:wasOn];[self scheduleDismissIfOff];
 }
+- (void)handleDirectTouchPhase:(UITouchPhase)phase locationInView:(CGPoint)location timestamp:(CFTimeInterval)timestamp {
+    if(!NSThread.isMainThread||!self.isReady||!_expanded)return;
+    if(!std::isfinite(location.x)||!std::isfinite(location.y))return;
+    CFTimeInterval now=(std::isfinite(timestamp)&&timestamp>0)?timestamp:CACurrentMediaTime();
+    if(phase==UITouchPhaseBegan){
+        [_dismissTimer invalidate];_dismissTimer=nil;
+        id<LF27PanelControllerDelegate> delegate=self.delegate;
+        if([delegate respondsToSelector:@selector(panelWillBeginInteraction)])
+            [delegate panelWillBeginInteraction];
+        _directActive=YES;_touching=YES;
+        _touchOrigin=location;_directLastPoint=location;_directVelocity=CGPointZero;
+        _direction=_touchOrigin.x>CGRectGetMidX(self.view.bounds)?1:-1;
+        _touchTime=now;_directLastTime=now;_unconstrained=_model;
+        [self presentModelAnimated:YES tracking:YES];
+        return;
+    }
+    if(phase==UITouchPhaseMoved||phase==UITouchPhaseStationary){
+        if(!_directActive)return;
+        CGFloat dx=location.x-_directLastPoint.x,dy=location.y-_directLastPoint.y;
+        CFTimeInterval dt=now-_directLastTime;
+        if(dt>0.001 && dt<0.25){
+            CGFloat vx=dx/(CGFloat)dt,vy=dy/(CGFloat)dt;
+            _directVelocity=CGPointMake(_directVelocity.x*0.35+vx*0.65,_directVelocity.y*0.35+vy*0.65);
+        }
+        _directLastPoint=location;_directLastTime=now;
+        if(fabs(dx)<1e-6 && fabs(dy)<1e-6)return;
+        _unconstrained=LF27::drag(_unconstrained,dx,dy,_direction,_settings);
+        BOOL wasOn=_model.intensity>=_settings.minimumIntensity;_model=LF27::unit(_unconstrained);
+        [self presentModelAnimated:YES tracking:YES];[self updatePreferredSize:_unconstrained];
+        [self emitModelWithPreviousPower:wasOn];
+        return;
+    }
+    if(phase!=UITouchPhaseEnded&&phase!=UITouchPhaseCancelled)return;
+    if(!_directActive){
+        if(_touching){_touching=NO;[self presentModelAnimated:NO tracking:NO];[self scheduleDismissIfOff];}
+        return;
+    }
+    _directActive=NO;_touching=NO;
+    if(phase==UITouchPhaseEnded && (now-_touchTime)<_settings.tapTimeThreshold &&
+       hypot(location.x-_touchOrigin.x,location.y-_touchOrigin.y)<_settings.tapMoveThreshold){[self toggle];return;}
+    BOOL wasOn=_model.intensity>=_settings.minimumIntensity;
+    if(phase==UITouchPhaseEnded){
+        _model=LF27::released(_unconstrained,_directVelocity.x,_directVelocity.y,_direction,_settings);
+    } else if(_model.intensity<_settings.minimumIntensity)_model.intensity=0;
+    _unconstrained=_model;
+    [self presentModelAnimated:phase==UITouchPhaseEnded tracking:NO];
+    [self updatePreferredSize:_model];[self emitModelWithPreviousPower:wasOn];[self scheduleDismissIfOff];
+}
 - (void)scheduleDismissIfOff {
     [_dismissTimer invalidate];_dismissTimer=nil;
-    if(!self.isReady||!_expanded||_active||_touching||_model.intensity>=_settings.minimumIntensity)return;
+    if(!self.isReady||!_expanded||_active||_directActive||_touching||_model.intensity>=_settings.minimumIntensity)return;
     __weak LF27PanelController *weakSelf=self;
     _dismissTimer=[NSTimer timerWithTimeInterval:_settings.autoDismissalDelay repeats:NO block:^(__unused NSTimer *timer){
         LF27PanelController *strong=weakSelf;
-        if(strong && strong.isReady && strong->_expanded && !strong->_active && !strong->_touching && strong->_model.intensity<strong->_settings.minimumIntensity)
+        if(strong && strong.isReady && strong->_expanded && !strong->_active && !strong->_directActive && !strong->_touching && strong->_model.intensity<strong->_settings.minimumIntensity)
             [strong setExpanded:NO];
     }];
     [NSRunLoop.mainRunLoop addTimer:_dismissTimer forMode:NSRunLoopCommonModes];

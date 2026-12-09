@@ -191,7 +191,10 @@ static id (*gOriginalElementViewHitTest)(id, SEL, CGPoint, id);
 static id (*gOriginalContainerViewHitTest)(id, SEL, CGPoint, id);
 static void (*gOriginalContainerSetHitTestingEnabled)(id, SEL, bool);
 static id (*gOriginalApertureWindowHitTest)(id, SEL, CGPoint, id);
+static void (*gOriginalAppSendEvent)(id, SEL, id);
 static id (*gOriginalAVCPropertyUpdateBlocks)(id, SEL, id, id, id, id, bool, __autoreleasing id *, __autoreleasing id *);
+static __weak UITouch *gDirectTouch;
+static bool gDirectTouchForwardedBegan;
 static dispatch_queue_t gBgQueue;
 static dispatch_queue_t gHWFallbackQueue;
 static __weak id gCachedApertureController;
@@ -230,6 +233,10 @@ static unsigned long long gLF27LandscapeLayoutHits;
 static unsigned long long gLF27WindowHitPasses;
 static unsigned long long gLF27ContainerHitPasses;
 static unsigned long long gLF27HitTestForces;
+static unsigned long long gLF27SendEventBeganInside;
+static unsigned long long gLF27PanReenables;
+static unsigned long long gLF27DirectTouchFallbacks;
+static unsigned long long gLF27CrossWindowCaptures;
 static unsigned long long gLF27RefreshHits;
 static unsigned long long gLF27ExpandHits;
 static CFAbsoluteTime gLF27LastExpandDiagTime;
@@ -274,6 +281,7 @@ static SEL gSelSetPreferredLayoutModeReason;
 static SEL gSelExpandFromUserAction;
 static SEL gSelSetHitTestingEnabled;
 static SEL gSelSetAllowsHitTesting;
+static SEL gSelSetHitTestsAsOpaque;
 static SEL gSelRank;
 static bool gUIViewSupportsNoRetarget;
 static bool gUIViewSupportsDecompGeom;
@@ -343,6 +351,9 @@ static id LF27ElementViewHitTest(id self, SEL cmd, CGPoint point, id event);
 static id LF27ContainerViewHitTest(id self, SEL cmd, CGPoint point, id event);
 static void LF27ContainerSetHitTestingEnabled(id self, SEL cmd, bool enabled);
 static id LF27ApertureWindowHitTest(id self, SEL cmd, CGPoint point, id event);
+static void LF27ClearDirectTouch(void);
+static CGPoint LF27TouchPointInView(UITouch *touch, UIView *view);
+static void LF27AppSendEvent(id self, SEL cmd, id event);
 static bool LF27ShouldSuppressHardwareEcho(void);
 static LF27HookMsgFn LF27TryHookMsgLib(const char *path);
 static LF27HookMsgFn LF27FindHookMessageEx(void);
@@ -459,6 +470,7 @@ static void LF27InitHotSelectors(void) {
         gSelExpandFromUserAction = sel_registerName("_expandToCustomLayoutModeFromUserActionIfPossible");
         gSelSetHitTestingEnabled = sel_registerName("setHitTestingEnabled:");
         gSelSetAllowsHitTesting = sel_registerName("setAllowsHitTesting:");
+        gSelSetHitTestsAsOpaque = sel_registerName("setHitTestsAsOpaque:");
         gSelRank = sel_registerName("rank");
         gUIViewSupportsNoRetarget = object(UIView.class, "_performWithoutRetargetingAnimations:", "v", {"@?"});
         gUIViewSupportsDecompGeom = object(UIView.class, "_modifyAnimationsByDecomposingGeometricTypes:animations:", "v", {"B", "@?"});
@@ -471,7 +483,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.13";
+        d[@"version"] = @"0.1.14";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -486,6 +498,10 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
         d[@"windowHitPasses"] = @(gLF27WindowHitPasses);
         d[@"containerHitPasses"] = @(gLF27ContainerHitPasses);
         d[@"hitTestForces"] = @(gLF27HitTestForces);
+        d[@"sendEventBeganInside"] = @(gLF27SendEventBeganInside);
+        d[@"panReenables"] = @(gLF27PanReenables);
+        d[@"directTouchFallbacks"] = @(gLF27DirectTouchFallbacks);
+        d[@"crossWindowCaptures"] = @(gLF27CrossWindowCaptures);
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
         if (gManager) {
@@ -499,6 +515,8 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
             if (gManager.state.panel) {
                 d[@"panelReady"] = @(gManager.state.panel.isReady);
                 d[@"panelInWindow"] = @(gManager.state.panel.view.window != nil);
+                d[@"panEnabled"] = @(gManager.state.panel.panEnabled);
+                d[@"panState"] = @(gManager.state.panel.panState);
                 if (gManager.state.panel.failureReason)
                     d[@"panelFailure"] = gManager.state.panel.failureReason.localizedDescription ?: @"unknown";
             }
@@ -771,7 +789,8 @@ static bool LF27TouchInsideView(UITouch *t, UIView *view, CGFloat pad) {
     UIWindow *tw = t.window;
     if (tw && tw != view.window) {
         CGPoint screenPt = [tw convertPoint:[t locationInView:tw] toWindow:nil];
-        CGPoint localPt = [view convertPoint:screenPt fromView:nil];
+        CGPoint winPt = [view.window convertPoint:screenPt fromWindow:nil];
+        CGPoint localPt = [view convertPoint:winPt fromView:view.window];
         if (LF27PointInViewBounds(localPt, view, pad)) return true;
     }
     return false;
@@ -783,7 +802,8 @@ static bool LF27GestureInsideView(UIGestureRecognizer *gr, UIView *view, CGFloat
     UIWindow *gw = gr.view.window;
     if (gw && gw != view.window) {
         CGPoint screenPt = [gw convertPoint:[gr locationInView:gw] toWindow:nil];
-        CGPoint localPt = [view convertPoint:screenPt fromView:nil];
+        CGPoint winPt = [view.window convertPoint:screenPt fromWindow:nil];
+        CGPoint localPt = [view convertPoint:winPt fromView:view.window];
         if (LF27PointInViewBounds(localPt, view, pad)) return true;
     }
     return false;
@@ -981,25 +1001,24 @@ static UIView *LF27FindApertureContainer(UIView *view) {
 
 static void LF27EnsureExpandedInteractionReady(UIView *container, UIView *panel) {
     if (!panel) return;
+    LF27PanelController *pc = gManager ? gManager.state.panel : nil;
+    if (pc && pc.view == panel) {
+        if (!pc.panEnabled && pc.isExpanded && pc.isReady) ++gLF27PanReenables;
+        [pc ensureInteractionReady];
+    }
+    CALayer *panelLayer = panel.layer;
+    if (panelLayer && gSelSetHitTestsAsOpaque && [panelLayer respondsToSelector:gSelSetHitTestsAsOpaque]) {
+        ((void(*)(id, SEL, bool))objc_msgSend)(panelLayer, gSelSetHitTestsAsOpaque, true);
+    }
     UIView *apertureContainer = LF27FindApertureContainer(container ?: panel);
     UIView *cur = panel;
-    for (int depth = 0; cur && depth < 14; ++depth) {
+    for (int depth = 0; cur && depth < 20; ++depth) {
         if (!cur.userInteractionEnabled) cur.userInteractionEnabled = YES;
         CALayer *layer = cur.layer;
         if (layer && gSelSetAllowsHitTesting && [layer respondsToSelector:gSelSetAllowsHitTesting]) {
             ((void(*)(id, SEL, bool))objc_msgSend)(layer, gSelSetAllowsHitTesting, true);
         }
-        if (cur == apertureContainer) {
-            UIView *parent = cur.superview;
-            if (parent) {
-                if (!parent.userInteractionEnabled) parent.userInteractionEnabled = YES;
-                CALayer *pl = parent.layer;
-                if (pl && gSelSetAllowsHitTesting && [pl respondsToSelector:gSelSetAllowsHitTesting]) {
-                    ((void(*)(id, SEL, bool))objc_msgSend)(pl, gSelSetAllowsHitTesting, true);
-                }
-            }
-            break;
-        }
+        if ([cur isKindOfClass:UIWindow.class]) break;
         cur = cur.superview;
     }
     if (apertureContainer && gSelSetHitTestingEnabled && [apertureContainer respondsToSelector:gSelSetHitTestingEnabled]) {
@@ -1068,14 +1087,15 @@ static id LF27ElementViewHitTest(id self, SEL cmd, CGPoint point, id event) {
         @try {
             if (LF27IsOurExpandedPanelActive() && [self isKindOfClass:UIView.class]) {
                 UIView *selfView = (UIView *)self;
-                UIView *panelView = gManager.state.panel.view;
+                LF27PanelController *pc = gManager.state.panel;
+                UIView *panelView = pc.view;
                 if (panelView && !panelView.hidden && panelView.userInteractionEnabled &&
                     panelView.alpha > 0.01 && [panelView isDescendantOfView:selfView]) {
                     CGPoint panelPt = [panelView convertPoint:point fromView:selfView];
                     if (std::isfinite(panelPt.x) && std::isfinite(panelPt.y) &&
                         [panelView pointInside:panelPt withEvent:event]) {
-                        UIView *hit = [panelView hitTest:panelPt withEvent:event];
-                        return hit ?: panelView;
+                        [pc ensureInteractionReady];
+                        return panelView;
                     }
                 }
             }
@@ -1089,7 +1109,8 @@ static id LF27ContainerViewHitTest(id self, SEL cmd, CGPoint point, id event) {
         @try {
             if (LF27IsOurExpandedPanelActive() && [self isKindOfClass:UIView.class]) {
                 UIView *selfView = (UIView *)self;
-                UIView *panelView = gManager.state.panel.view;
+                LF27PanelController *pc = gManager.state.panel;
+                UIView *panelView = pc.view;
                 if (panelView && !panelView.hidden && panelView.userInteractionEnabled &&
                     panelView.alpha > 0.01 && panelView.window && selfView.window == panelView.window) {
                     CGPoint panelPt = [panelView convertPoint:point fromView:selfView];
@@ -1097,8 +1118,8 @@ static id LF27ContainerViewHitTest(id self, SEL cmd, CGPoint point, id event) {
                         [panelView pointInside:panelPt withEvent:event]) {
                         if ([panelView isDescendantOfView:selfView]) {
                             ++gLF27ContainerHitPasses;
-                            UIView *hit = [panelView hitTest:panelPt withEvent:event];
-                            return hit ?: panelView;
+                            [pc ensureInteractionReady];
+                            return panelView;
                         }
                         // Another rank's SBSystemApertureContainerView sits above ours in z-order:
                         // never let the sibling container swallow touches meant for our expanded panel.
@@ -1134,21 +1155,104 @@ static id LF27ApertureWindowHitTest(id self, SEL cmd, CGPoint point, id event) {
         @try {
             if (LF27IsOurExpandedPanelActive() && [self isKindOfClass:UIWindow.class]) {
                 UIWindow *win = (UIWindow *)self;
-                UIView *panelView = gManager.state.panel.view;
+                LF27PanelController *pc = gManager.state.panel;
+                UIView *panelView = pc.view;
                 if (panelView && !panelView.hidden && panelView.userInteractionEnabled &&
                     panelView.alpha > 0.01 && panelView.window == win) {
                     CGPoint panelPt = [panelView convertPoint:point fromView:win];
                     if (std::isfinite(panelPt.x) && std::isfinite(panelPt.y) &&
                         [panelView pointInside:panelPt withEvent:event]) {
                         ++gLF27WindowHitPasses;
-                        UIView *hit = [panelView hitTest:panelPt withEvent:event];
-                        return hit ?: panelView;
+                        LF27EnsureExpandedInteractionReady(gManager.state.container, panelView);
+                        return panelView;
                     }
                 }
             }
         } @catch (NSException *e) { LF27RecordException(@"apertureWindowHitTest", e); }
     }
     return gOriginalApertureWindowHitTest ? gOriginalApertureWindowHitTest(self, cmd, point, event) : nil;
+}
+
+static void LF27ClearDirectTouch(void) {
+    gDirectTouch = nil;
+    gDirectTouchForwardedBegan = false;
+}
+
+static CGPoint LF27TouchPointInView(UITouch *touch, UIView *view) {
+    if (!touch || !view || !view.window) return CGPointMake(NAN, NAN);
+    UIWindow *tw = touch.window;
+    if (!tw || tw == view.window) return [touch locationInView:view];
+    CGPoint screenPt = [tw convertPoint:[touch locationInView:tw] toWindow:nil];
+    CGPoint winPt = [view.window convertPoint:screenPt fromWindow:nil];
+    return [view convertPoint:winPt fromView:view.window];
+}
+
+static void LF27AppSendEvent(id self, SEL cmd, id event) {
+    if (__builtin_expect(!gLF27ExpandedActive && !gDirectTouch, 1)) {
+        gOriginalAppSendEvent(self, cmd, event);
+        return;
+    }
+    @try {
+        if ([event isKindOfClass:UIEvent.class] && ((UIEvent *)event).type == UIEventTypeTouches) {
+            UIEvent *uiEvent = (UIEvent *)event;
+            NSSet<UITouch *> *touches = [uiEvent allTouches];
+            UITouch *claimed = gDirectTouch;
+            if (claimed && [touches containsObject:claimed]) {
+                LF27PanelController *pc = gManager ? gManager.state.panel : nil;
+                UIView *panelView = pc.view;
+                UITouchPhase phase = claimed.phase;
+                if (pc && panelView && panelView.window && LF27IsOurExpandedPanelActive()) {
+                    CGPoint pt = LF27TouchPointInView(claimed, panelView);
+                    if (std::isfinite(pt.x) && std::isfinite(pt.y)) {
+                        [pc handleDirectTouchPhase:phase locationInView:pt timestamp:claimed.timestamp];
+                    }
+                } else if (pc && (phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled)) {
+                    [pc handleDirectTouchPhase:UITouchPhaseCancelled locationInView:CGPointZero timestamp:claimed.timestamp];
+                }
+                if (phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled) {
+                    bool forwardEnd = gDirectTouchForwardedBegan;
+                    LF27ClearDirectTouch();
+                    if (forwardEnd) gOriginalAppSendEvent(self, cmd, event);
+                }
+                return;
+            }
+            if (claimed && !LF27IsOurExpandedPanelActive()) {
+                LF27ClearDirectTouch();
+            }
+            if (!gDirectTouch && touches.count == 1 && LF27IsOurExpandedPanelActive()) {
+                UITouch *t = [touches anyObject];
+                if (t && t.phase == UITouchPhaseBegan) {
+                    LF27ElementState *st = gManager.state;
+                    LF27PanelController *pc = st.panel;
+                    UIView *panelView = pc.view;
+                    if (panelView && !panelView.hidden && panelView.alpha > 0.01 && panelView.window) {
+                        CGPoint pt = LF27TouchPointInView(t, panelView);
+                        if (std::isfinite(pt.x) && std::isfinite(pt.y) && [panelView pointInside:pt withEvent:uiEvent]) {
+                            ++gLF27SendEventBeganInside;
+                            LF27EnsureExpandedInteractionReady(st.container, panelView);
+                            if (t.window == panelView.window) {
+                                gOriginalAppSendEvent(self, cmd, event);
+                                if (!pc.isPanActive && LF27IsOurExpandedPanelActive()) {
+                                    ++gLF27DirectTouchFallbacks;
+                                    gDirectTouch = t;
+                                    gDirectTouchForwardedBegan = true;
+                                    [pc handleDirectTouchPhase:UITouchPhaseBegan locationInView:pt timestamp:t.timestamp];
+                                }
+                                return;
+                            } else {
+                                ++gLF27CrossWindowCaptures;
+                                gDirectTouch = t;
+                                gDirectTouchForwardedBegan = false;
+                                [pc handleDirectTouchPhase:UITouchPhaseBegan locationInView:pt timestamp:t.timestamp];
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } @catch (NSException *e) { LF27RecordException(@"appSendEvent", e); }
+    gOriginalAppSendEvent(self, cmd, event);
 }
 
 static void LF27EVCInsertSnapshotView(id self, SEL cmd, id snapshotView) {
@@ -1474,6 +1578,7 @@ static void LF27SetLayoutMode(id self, SEL cmd, long long mode, long long reason
             // Exact iOS 27.3 SBDynamicFlashlightActivityElement setLayoutMode:reason: (0x22aa597cc):
             // invalidate alerting assertion when leaving custom layoutMode 3, without prematurely calling
             // [panel setExpanded:NO] or scheduling an artificial delay before teardown.
+            LF27ClearDirectTouch();
             LF27ArmSpringWindow(-1);
             LF27AlertInvalidate(s, @"LF27 host collapsed");
             if (s.expandedViaPreferredMode) {
@@ -1729,6 +1834,7 @@ static bool LF27CreateElementClass(NSString **outError) {
         if (self.panel.isInteracting && ![reason isEqualToString:@"LF27 off timeout"]) return;
         self.dismissRequested = YES;
         ++self.outsideDismissToken;
+        LF27ClearDirectTouch();
         LF27ArmSpringWindow(-1);
         LF27AlertInvalidate(self, reason ?: @"LF27 close requested");
         if (self.expandedViaPreferredMode || integer(self.element, "preferredLayoutMode") != 2) {
@@ -2749,6 +2855,7 @@ static id LF27ApertureController(void) {
         gLF27ElementActive = false;
         gLF27ExpandedActive = false;
         gLF27SpringWindowMode = 0;
+        LF27ClearDirectTouch();
         self.pendingHWFlush = NO;
         LF27CancelPendingHWWrites();
         id old = self.registration; self.registration = nil;
@@ -3013,6 +3120,13 @@ static bool LF27InstallHooks(NSString **outError) {
         SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
         if (method(apertureWinCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
             LF27HookObjCMethod(apertureWinCls, hitTestSEL, (IMP)LF27ApertureWindowHitTest, (IMP *)&gOriginalApertureWindowHitTest);
+        }
+    }
+    Class appCls = UIApplication.sharedApplication ? [UIApplication.sharedApplication class] : UIApplication.class;
+    if (appCls) {
+        SEL sendEventSEL = sel_registerName("sendEvent:");
+        if (method(appCls, sendEventSEL, "v", {"@"})) {
+            LF27HookObjCMethod(appCls, sendEventSEL, (IMP)LF27AppSendEvent, (IMP *)&gOriginalAppSendEvent);
         }
     }
     installed = gOriginalSetLevel != nullptr;
