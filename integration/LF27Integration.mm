@@ -83,8 +83,11 @@ using namespace LF27ABI;
 @property(nonatomic) CFAbsoluteTime lastOutsetInvalidateTime;
 @property(nonatomic) CGRect lastShadowBounds;
 @property(nonatomic) BOOL lastSensorShadowVisible;
+@property(nonatomic) BOOL lastSensorShadowLandscape;
 @property(nonatomic) BOOL sensorShadowQueried;
 @property(nonatomic,weak) UIView *cachedLeadingView;
+@property(nonatomic,weak) UIView *cachedMinimalView;
+@property(nonatomic) CFAbsoluteTime lastExpandTapTime;
 @property(nonatomic) BOOL sensorHostResolved;
 @property(nonatomic,weak) id sensorHost;
 @property(nonatomic,weak) id sensorProvider;
@@ -97,6 +100,8 @@ using namespace LF27ABI;
 - (void)dismissExpanded:(NSString *)reason;
 - (void)applyTransitionLayoutInContainer:(UIView *)container targetSize:(CGSize)size expanding:(BOOL)expanding;
 - (void)cancelSystemResizeGesture;
+- (void)expandFromUserTap;
+- (void)alertWithUserEscalation:(BOOL)fromUserTap;
 - (void)alert;
 - (void)layoutInContainer:(UIView *)container;
 - (void)tap:(UITapGestureRecognizer *)tap;
@@ -174,6 +179,12 @@ static bool (*gOriginalAVCShouldBegin)(id, SEL, id);
 static bool (*gOriginalAVCSimultaneous)(id, SEL, id, id);
 static bool (*gOriginalAVCCollapse)(id, SEL);
 static void (*gOriginalAVCHandleResizePan)(id, SEL, id);
+static bool (*gOriginalAVCHandleContainerTapAction)(id, SEL, id);
+static bool (*gOriginalEVCHandleTap)(id, SEL, id);
+static bool (*gOriginalEVCSuperHandleTap)(id, SEL, id);
+static bool (*gOriginalEVCHandleElementTap)(id, SEL, id);
+static id (*gOriginalElementViewHitTest)(id, SEL, CGPoint, id);
+static id (*gOriginalContainerViewHitTest)(id, SEL, CGPoint, id);
 static id (*gOriginalAVCPropertyUpdateBlocks)(id, SEL, id, id, id, id, bool, __autoreleasing id *, __autoreleasing id *);
 static dispatch_queue_t gBgQueue;
 static dispatch_queue_t gHWFallbackQueue;
@@ -207,6 +218,8 @@ static unsigned long long gLF27SettingsSpringHits;
 static unsigned long long gLF27CornerRadiusHits;
 static unsigned long long gLF27PanBegins;
 static unsigned long long gLF27OutsideDismisses;
+static unsigned long long gLF27TapExpandHits;
+static unsigned long long gLF27LandscapeLayoutHits;
 static unsigned long long gLF27RefreshHits;
 static unsigned long long gLF27ExpandHits;
 static Ivar gIvarAVCResizePan;
@@ -238,9 +251,20 @@ static SEL gSelNoRetarget;
 static SEL gSelDecompGeom;
 static SEL gSelSensorShadowVisible;
 static SEL gSelSensorShadowOpacity;
+static SEL gSelMinimalView;
+static SEL gSelElement;
+static SEL gSelElementViewProvider;
+static SEL gSelAssociatedInterfaceElementID;
+static SEL gSelInterfaceElementID;
+static SEL gSelContainerWithInterfaceElementID;
+static SEL gSelElementForContainerView;
+static SEL gSelElementViewController;
+static SEL gSelSetPreferredLayoutModeReason;
+static SEL gSelExpandFromUserAction;
 static bool gUIViewSupportsNoRetarget;
 static bool gUIViewSupportsDecompGeom;
 static Class gCAPortalLayerClass;
+static Class gContainerViewClass;
 static Ivar gIvarTorchFlashlight;
 static Class gHWFlashlightClass;
 
@@ -286,6 +310,17 @@ static bool LF27AVCShouldBegin(id self, SEL cmd, id gesture);
 static bool LF27AVCSimultaneous(id self, SEL cmd, id gestureA, id gestureB);
 static bool LF27AVCCollapse(id self, SEL cmd);
 static void LF27AVCHandleResizePan(id self, SEL cmd, id gesture);
+static bool LF27IsOurElementViewController(id vc);
+static bool LF27IsOurContainerTapAction(id avc, id action);
+static bool LF27AVCHandleContainerTapAction(id self, SEL cmd, id action);
+static bool LF27EVCHandleTap(id self, SEL cmd, id gesture);
+static bool LF27EVCSuperHandleTap(id self, SEL cmd, id gesture);
+static bool LF27EVCHandleElementTap(id self, SEL cmd, id gesture);
+static UIView *LF27FindApertureContainer(UIView *view);
+static bool LF27IsLandscapeContainer(UIView *container, UIView *apertureContainer);
+static CGPoint LF27VisibleCenterInContainer(UIView *container, CGSize fallbackSize, CGSize desiredSize, BOOL allowFallbackSize);
+static id LF27ElementViewHitTest(id self, SEL cmd, CGPoint point, id event);
+static id LF27ContainerViewHitTest(id self, SEL cmd, CGPoint point, id event);
 static bool LF27ShouldSuppressHardwareEcho(void);
 static LF27HookMsgFn LF27TryHookMsgLib(const char *path);
 static LF27HookMsgFn LF27FindHookMessageEx(void);
@@ -389,9 +424,20 @@ static void LF27InitHotSelectors(void) {
         gSelDecompGeom = sel_registerName("_modifyAnimationsByDecomposingGeometricTypes:animations:");
         gSelSensorShadowVisible = sel_registerName("viewProviderShouldMakeSensorShadowVisible:");
         gSelSensorShadowOpacity = sel_registerName("viewProviderSensorShadowOpacityFactor:");
+        gSelMinimalView = sel_registerName("minimalView");
+        gSelElement = sel_registerName("element");
+        gSelElementViewProvider = sel_registerName("elementViewProvider");
+        gSelAssociatedInterfaceElementID = sel_registerName("associatedInterfaceElementIdentifier");
+        gSelInterfaceElementID = sel_registerName("interfaceElementIdentifier");
+        gSelContainerWithInterfaceElementID = sel_registerName("_containerViewWithInterfaceElementIdentifier:creatingIfNecessary:");
+        gSelElementForContainerView = sel_registerName("_elementForContainerView:");
+        gSelElementViewController = sel_registerName("elementViewController");
+        gSelSetPreferredLayoutModeReason = sel_registerName("setPreferredLayoutMode:reason:");
+        gSelExpandFromUserAction = sel_registerName("_expandToCustomLayoutModeFromUserActionIfPossible");
         gUIViewSupportsNoRetarget = object(UIView.class, "_performWithoutRetargetingAnimations:", "v", {"@?"});
         gUIViewSupportsDecompGeom = object(UIView.class, "_modifyAnimationsByDecomposingGeometricTypes:animations:", "v", {"B", "@?"});
         gCAPortalLayerClass = NSClassFromString(@"CAPortalLayer");
+        gContainerViewClass = NSClassFromString(@"SBSystemApertureContainerView");
     });
 }
 
@@ -399,7 +445,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.11";
+        d[@"version"] = @"0.1.12";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -409,6 +455,8 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
         d[@"outsideDismisses"] = @(gLF27OutsideDismisses);
         d[@"refreshHits"] = @(gLF27RefreshHits);
         d[@"expandHits"] = @(gLF27ExpandHits);
+        d[@"tapExpandHits"] = @(gLF27TapExpandHits);
+        d[@"landscapeLayoutHits"] = @(gLF27LandscapeLayoutHits);
         if (detail) d[@"detail"] = detail;
         if (extra) [d addEntriesFromDictionary:extra];
         if (gManager) {
@@ -709,7 +757,8 @@ static bool LF27GestureInsideView(UIGestureRecognizer *gr, UIView *view, CGFloat
 }
 
 static double LF27TallRectRadiusForSize(CGSize size) {
-    if (std::isfinite(size.width) && std::isfinite(size.height) && size.width > 180.0 && size.height > 150.0)
+    if (std::isfinite(size.width) && std::isfinite(size.height) &&
+        fmin(size.width, size.height) > 150.0 && fmax(size.width, size.height) > 180.0)
         return fmin(kLF27TallRectCornerRadius, fmin(size.width, size.height) * 0.45);
     return kLF27TallRectCornerRadius;
 }
@@ -723,7 +772,7 @@ static double LF27ContainerDescCornerRadius(id self, SEL cmd) {
     if (!LF27IsOurElementIdentityFast(ident)) return r;
     CGRect b = ((CGRect(*)(id, SEL))objc_msgSend)(self, gSelDescBounds);
     if (std::isfinite(b.size.width) && std::isfinite(b.size.height) &&
-        b.size.width > 180.0 && b.size.height > 150.0) {
+        fmin(b.size.width, b.size.height) > 150.0 && fmax(b.size.width, b.size.height) > 180.0) {
         ++gLF27CornerRadiusHits;
         return LF27TallRectRadiusForSize(b.size);
     }
@@ -740,8 +789,10 @@ static bool LF27AVCShouldReceiveTouch(id self, SEL cmd, id gesture, id touch) {
             BOOL insidePanel = NO;
             if ([touch isKindOfClass:UITouch.class]) {
                 UITouch *t = (UITouch *)touch;
-                BOOL hasWindow = (panelView.window != nil || st.container.window != nil);
+                UIView *apertureContainer = LF27FindApertureContainer(st.container);
+                BOOL hasWindow = (panelView.window != nil || st.container.window != nil || apertureContainer.window != nil);
                 insidePanel = LF27TouchInsideView(t, panelView, 24.0) ||
+                              LF27TouchInsideView(t, apertureContainer, 24.0) ||
                               LF27TouchInsideView(t, st.container, 24.0);
                 if (insidePanel || panel.isInteracting) {
                     ++st.outsideDismissToken;
@@ -779,7 +830,9 @@ static bool LF27AVCShouldBegin(id self, SEL cmd, id gesture) {
             if (LF27IsBlockableSystemGesture(self, gesture, panelView)) {
                 if (panel.isInteracting) return false;
                 UIGestureRecognizer *gr = (UIGestureRecognizer *)gesture;
+                UIView *apertureContainer = LF27FindApertureContainer(st.container);
                 if (LF27GestureInsideView(gr, panelView, 24.0) ||
+                    LF27GestureInsideView(gr, apertureContainer, 24.0) ||
                     LF27GestureInsideView(gr, st.container, 24.0)) {
                     return false;
                 }
@@ -832,6 +885,7 @@ static void LF27AVCHandleResizePan(id self, SEL cmd, id gesture) {
                 UIView *panelView = panel.view;
                 if (panel.isInteracting ||
                     LF27GestureInsideView(gr, panelView, 24.0) ||
+                    LF27GestureInsideView(gr, LF27FindApertureContainer(st.container), 24.0) ||
                     LF27GestureInsideView(gr, st.container, 24.0)) {
                     ++st.outsideDismissToken;
                     gr.enabled = NO;
@@ -842,6 +896,219 @@ static void LF27AVCHandleResizePan(id self, SEL cmd, id gesture) {
         }
     } @catch (NSException *e) { LF27RecordException(@"avcHandleResizePan", e); }
     gOriginalAVCHandleResizePan(self, cmd, gesture);
+}
+
+static UIView *LF27FindApertureContainer(UIView *view) {
+    if (!view || !gContainerViewClass) return nil;
+    UIView *cur = view;
+    for (int depth = 0; cur && depth < 12; ++depth) {
+        if ([cur isKindOfClass:gContainerViewClass]) return cur;
+        cur = cur.superview;
+    }
+    return nil;
+}
+
+static bool LF27IsLandscapeContainer(UIView *container, UIView *apertureContainer) {
+    if (!container) return false;
+    if (apertureContainer && [container isDescendantOfView:apertureContainer]) {
+        CGPoint p0 = [apertureContainer convertPoint:CGPointZero fromView:container];
+        CGPoint p1 = [apertureContainer convertPoint:CGPointMake(1.0, 0.0) fromView:container];
+        if (std::isfinite(p0.x) && std::isfinite(p0.y) && std::isfinite(p1.x) && std::isfinite(p1.y)) {
+            if (fabs(p1.y - p0.y) > fabs(p1.x - p0.x) + 0.25) return true;
+        }
+    }
+    UIWindow *win = container.window;
+    if (win) {
+        CGRect wb = win.bounds;
+        if (std::isfinite(wb.size.width) && std::isfinite(wb.size.height) &&
+            wb.size.width > wb.size.height + 1.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static CGPoint LF27VisibleCenterInContainer(UIView *container, CGSize fallbackSize, CGSize desiredSize, BOOL allowFallbackSize) {
+    if (!container) return CGPointZero;
+    UIView *apertureContainer = LF27FindApertureContainer(container);
+    bool isLandscape = LF27IsLandscapeContainer(container, apertureContainer);
+    if (apertureContainer) {
+        CGRect ab = apertureContainer.bounds;
+        bool validApertureBounds = std::isfinite(ab.origin.x) && std::isfinite(ab.origin.y) &&
+            std::isfinite(ab.size.width) && std::isfinite(ab.size.height) &&
+            ab.size.width > 0 && ab.size.height > 0;
+        bool expandedApertureBounds = validApertureBounds &&
+            fmin(ab.size.width, ab.size.height) > 150.0 && fmax(ab.size.width, ab.size.height) > 180.0;
+        if (validApertureBounds && (!allowFallbackSize || expandedApertureBounds)) {
+            CGPoint apertureMid = CGPointMake(CGRectGetMidX(ab), CGRectGetMidY(ab));
+            CGPoint localMid = [container convertPoint:apertureMid fromView:apertureContainer];
+            if (std::isfinite(localMid.x) && std::isfinite(localMid.y)) {
+                if (isLandscape) ++gLF27LandscapeLayoutHits;
+                return localMid;
+            }
+        }
+    }
+    if (allowFallbackSize && std::isfinite(fallbackSize.width) && std::isfinite(fallbackSize.height) &&
+        fallbackSize.width > 0 && fallbackSize.height > 0) {
+        if (isLandscape && desiredSize.height > desiredSize.width && fallbackSize.width > fallbackSize.height) {
+            ++gLF27LandscapeLayoutHits;
+            return CGPointMake(fallbackSize.height * 0.5, fallbackSize.width * 0.5);
+        }
+        return CGPointMake(fallbackSize.width * 0.5, fallbackSize.height * 0.5);
+    }
+    CGRect cb = container.bounds;
+    if (isLandscape && desiredSize.height > desiredSize.width && cb.size.width > cb.size.height) {
+        ++gLF27LandscapeLayoutHits;
+        return CGPointMake(cb.origin.x + cb.size.height * 0.5, cb.origin.y + cb.size.width * 0.5);
+    }
+    return CGPointMake(CGRectGetMidX(cb), CGRectGetMidY(cb));
+}
+
+static id LF27ElementViewHitTest(id self, SEL cmd, CGPoint point, id event) {
+    if (gLF27ExpandedActive) {
+        @try {
+            if (LF27IsOurExpandedPanelActive() && [self isKindOfClass:UIView.class]) {
+                UIView *selfView = (UIView *)self;
+                UIView *panelView = gManager.state.panel.view;
+                if (panelView && !panelView.hidden && panelView.userInteractionEnabled &&
+                    panelView.alpha > 0.01 && [panelView isDescendantOfView:selfView]) {
+                    CGPoint panelPt = [panelView convertPoint:point fromView:selfView];
+                    if (std::isfinite(panelPt.x) && std::isfinite(panelPt.y) &&
+                        [panelView pointInside:panelPt withEvent:event]) {
+                        UIView *hit = [panelView hitTest:panelPt withEvent:event];
+                        return hit ?: panelView;
+                    }
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"elementViewHitTest", e); }
+    }
+    return gOriginalElementViewHitTest ? gOriginalElementViewHitTest(self, cmd, point, event) : nil;
+}
+
+static id LF27ContainerViewHitTest(id self, SEL cmd, CGPoint point, id event) {
+    if (gLF27ExpandedActive) {
+        @try {
+            if (LF27IsOurExpandedPanelActive() && [self isKindOfClass:UIView.class]) {
+                UIView *selfView = (UIView *)self;
+                UIView *panelView = gManager.state.panel.view;
+                if (panelView && !panelView.hidden && panelView.userInteractionEnabled &&
+                    panelView.alpha > 0.01 && [panelView isDescendantOfView:selfView] &&
+                    [selfView pointInside:point withEvent:event]) {
+                    CGPoint panelPt = [panelView convertPoint:point fromView:selfView];
+                    if (std::isfinite(panelPt.x) && std::isfinite(panelPt.y) &&
+                        [panelView pointInside:panelPt withEvent:event]) {
+                        UIView *hit = [panelView hitTest:panelPt withEvent:event];
+                        return hit ?: panelView;
+                    }
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"containerViewHitTest", e); }
+    }
+    return gOriginalContainerViewHitTest ? gOriginalContainerViewHitTest(self, cmd, point, event) : nil;
+}
+
+static bool LF27IsOurElementViewController(id vc) {
+    if (!gLF27ElementActive || !vc || !gManager) return false;
+    id el = gManager.element;
+    if (!el) return false;
+    id provider = (gSelElementViewProvider && [vc respondsToSelector:gSelElementViewProvider])
+        ? ((id(*)(id, SEL))objc_msgSend)(vc, gSelElementViewProvider) : nil;
+    if (provider == el) return true;
+    if (provider && gSelElement && [provider respondsToSelector:gSelElement]) {
+        id providedEl = ((id(*)(id, SEL))objc_msgSend)(provider, gSelElement);
+        if (providedEl == el) return true;
+        if (LF27IsOurElementIdentityFast(providedEl)) return true;
+    }
+    if (LF27IsOurElementIdentityFast(provider)) return true;
+    return false;
+}
+
+static bool LF27IsOurContainerTapAction(id avc, id action) {
+    if (!gLF27ElementActive || !avc || !action || !gManager) return false;
+    id ifaceID = (gSelAssociatedInterfaceElementID && [action respondsToSelector:gSelAssociatedInterfaceElementID])
+        ? ((id(*)(id, SEL))objc_msgSend)(action, gSelAssociatedInterfaceElementID) : nil;
+    if (!ifaceID && gSelInterfaceElementID && [action respondsToSelector:gSelInterfaceElementID]) {
+        ifaceID = ((id(*)(id, SEL))objc_msgSend)(action, gSelInterfaceElementID);
+    }
+    if (ifaceID && gSelContainerWithInterfaceElementID && [avc respondsToSelector:gSelContainerWithInterfaceElementID]) {
+        id cv = ((id(*)(id, SEL, id, bool))objc_msgSend)(avc, gSelContainerWithInterfaceElementID, ifaceID, false);
+        if (cv) {
+            if (gManager.state) {
+                if (cv == gManager.state.container) return true;
+                UIView *apertureContainer = LF27FindApertureContainer(gManager.state.container);
+                if (apertureContainer && cv == apertureContainer) return true;
+            }
+            if (gSelElementForContainerView && [avc respondsToSelector:gSelElementForContainerView]) {
+                id el = ((id(*)(id, SEL, id))objc_msgSend)(avc, gSelElementForContainerView, cv);
+                if (el && (el == gManager.element || LF27IsOurElementIdentityFast(el))) return true;
+            }
+            if (gSelElementViewController && [cv respondsToSelector:gSelElementViewController]) {
+                id vc = ((id(*)(id, SEL))objc_msgSend)(cv, gSelElementViewController);
+                if (LF27IsOurElementViewController(vc)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool LF27AVCHandleContainerTapAction(id self, SEL cmd, id action) {
+    if (gLF27ElementActive) {
+        @try {
+            if (LF27IsOurContainerTapAction(self, action)) {
+                LF27ElementState *st = gManager.state;
+                if (st && (st.currentLayoutMode != 3 || !st.panel.isExpanded)) {
+                    [st expandFromUserTap];
+                    return true;
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"avcHandleContainerTapAction", e); }
+    }
+    return gOriginalAVCHandleContainerTapAction ? gOriginalAVCHandleContainerTapAction(self, cmd, action) : false;
+}
+
+static bool LF27EVCHandleTap(id self, SEL cmd, id gesture) {
+    if (gLF27ElementActive) {
+        @try {
+            if (LF27IsOurElementViewController(self)) {
+                LF27ElementState *st = gManager.state;
+                if (st && (st.currentLayoutMode != 3 || !st.panel.isExpanded)) {
+                    [st expandFromUserTap];
+                    return true;
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"evcHandleTap", e); }
+    }
+    return gOriginalEVCHandleTap ? gOriginalEVCHandleTap(self, cmd, gesture) : false;
+}
+
+static bool LF27EVCSuperHandleTap(id self, SEL cmd, id gesture) {
+    if (gLF27ElementActive) {
+        @try {
+            if (LF27IsOurElementViewController(self)) {
+                LF27ElementState *st = gManager.state;
+                if (st && (st.currentLayoutMode != 3 || !st.panel.isExpanded)) {
+                    [st expandFromUserTap];
+                    return true;
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"evcSuperHandleTap", e); }
+    }
+    return gOriginalEVCSuperHandleTap ? gOriginalEVCSuperHandleTap(self, cmd, gesture) : false;
+}
+
+static bool LF27EVCHandleElementTap(id self, SEL cmd, id gesture) {
+    if (gLF27ElementActive) {
+        @try {
+            if (LF27IsOurElementViewController(self)) {
+                LF27ElementState *st = gManager.state;
+                if (st && (st.currentLayoutMode != 3 || !st.panel.isExpanded)) {
+                    [st expandFromUserTap];
+                    return true;
+                }
+            }
+        } @catch (NSException *e) { LF27RecordException(@"evcHandleElementTap", e); }
+    }
+    return gOriginalEVCHandleElementTap ? gOriginalEVCHandleElementTap(self, cmd, gesture) : false;
 }
 
 static bool LF27ShouldSuppressHardwareEcho(void) {
@@ -1080,7 +1347,9 @@ static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container,
         if (!s || ![container isKindOfClass:UIView.class]) return;
         s.container = container;
         BOOL hasValidSize = std::isfinite(size.width) && std::isfinite(size.height) && size.width > 0 && size.height > 0;
-        BOOL expanding = hasValidSize ? (size.width > 180.0 && size.height > 150.0) : (s.currentLayoutMode == 3);
+        BOOL expanding = hasValidSize
+            ? (fmin(size.width, size.height) > 150.0 && fmax(size.width, size.height) > 180.0)
+            : (s.currentLayoutMode == 3);
         gLF27ExpandedActive = expanding;
         LF27ArmSpringWindow(expanding ? 1 : -1);
         if (expanding) {
@@ -1097,10 +1366,9 @@ static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container,
                 [container bringSubviewToFront:panel];
                 CGSize desired = s.panel.preferredContentSize;
                 if (std::isfinite(desired.width) && std::isfinite(desired.height) && desired.width > 0 && desired.height > 0) {
-                    CGRect cb = container.bounds;
-                    panel.frame = CGRectMake(CGRectGetMidX(cb) - desired.width * 0.5,
-                                             CGRectGetMidY(cb) - desired.height * 0.5,
-                                             desired.width, desired.height);
+                    CGPoint center = LF27VisibleCenterInContainer(container, size, desired, NO);
+                    panel.bounds = CGRectMake(0, 0, desired.width, desired.height);
+                    panel.center = center;
                 }
                 panel.alpha = 0.0;
                 panel.hidden = !s.panel.isReady || !s.panel.available;
@@ -1305,6 +1573,9 @@ static bool LF27CreateElementClass(NSString **outError) {
             setInteger(self.element, "setPreferredLayoutMode:", 2);
         }
         id host = gSelLayoutHost ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLayoutHost) : get(self.element, "layoutHost");
+        if (host && gSelSetPreferredLayoutModeReason && [host respondsToSelector:gSelSetPreferredLayoutModeReason]) {
+            ((void(*)(id, SEL, long long, long long))objc_msgSend)(host, gSelSetPreferredLayoutModeReason, 2LL, 3LL);
+        }
         if (host && gSelLayoutModeDidInvalidate && [host respondsToSelector:gSelLayoutModeDidInvalidate])
             ((void(*)(id, SEL, id))objc_msgSend)(host, gSelLayoutModeDidInvalidate, self.element);
         else
@@ -1315,7 +1586,7 @@ static bool LF27CreateElementClass(NSString **outError) {
     } @catch (NSException *e) { LF27RecordException(@"dismissExpanded", e); }
 }
 
-- (void)alert {
+- (void)alertWithUserEscalation:(BOOL)fromUserTap {
     @try {
         self.dismissRequested = NO;
         ++self.outsideDismissToken;
@@ -1347,20 +1618,32 @@ static bool LF27CreateElementClass(NSString **outError) {
             ((void(*)(id, SEL, id))objc_msgSend)(token, sel_registerName("addInvalidationBlock:"), block);
         }
         [self cancelSystemResizeGesture];
+        if (fromUserTap) {
+            id layoutHost = gSelLayoutHost ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLayoutHost) : get(self.element, "layoutHost");
+            if (layoutHost && gSelExpandFromUserAction && [layoutHost respondsToSelector:gSelExpandFromUserAction]) {
+                ((bool(*)(id, SEL))objc_msgSend)(layoutHost, gSelExpandFromUserAction);
+            }
+        }
         // Match 27.3: keep preferredLayoutMode == 2 so alerting expands natively and outside taps collapse.
-        // On iOS 17 builds where alertWithReason: alone keeps compact mode, escalate preferredLayoutMode
-        // only for the lifetime of this alert assertion (and reset to 2 immediately on dismiss).
+        // On iOS 17 builds where alertWithReason: alone keeps compact/minimal mode (especially when detached),
+        // escalate preferredLayoutMode for the lifetime of this interaction (and reset to 2 immediately on dismiss).
         __weak LF27ElementState *weakSelf = self;
         __weak id weakToken = token;
         dispatch_async(dispatch_get_main_queue(), ^{
             LF27ElementState *s = weakSelf;
             if (!s || !s.element || s.dismissRequested || s.currentLayoutMode == 3) return;
             if (weakToken && s.alertAssertion != weakToken) return;
-            if (!s.alertAssertion) return;
+            if (!fromUserTap && !s.alertAssertion) return;
             LF27ArmSpringWindow(1);
             s.expandedViaPreferredMode = YES;
             setInteger(s.element, "setPreferredLayoutMode:", 3);
             id layoutHost = gSelLayoutHost ? ((id(*)(id, SEL))objc_msgSend)(s.element, gSelLayoutHost) : get(s.element, "layoutHost");
+            if (fromUserTap && layoutHost && gSelExpandFromUserAction && [layoutHost respondsToSelector:gSelExpandFromUserAction]) {
+                ((bool(*)(id, SEL))objc_msgSend)(layoutHost, gSelExpandFromUserAction);
+            }
+            if (layoutHost && gSelSetPreferredLayoutModeReason && [layoutHost respondsToSelector:gSelSetPreferredLayoutModeReason]) {
+                ((void(*)(id, SEL, long long, long long))objc_msgSend)(layoutHost, gSelSetPreferredLayoutModeReason, 3LL, 3LL);
+            }
             if (layoutHost && gSelLayoutModeDidInvalidate && [layoutHost respondsToSelector:gSelLayoutModeDidInvalidate])
                 ((void(*)(id, SEL, id))objc_msgSend)(layoutHost, gSelLayoutModeDidInvalidate, s.element);
             else
@@ -1369,10 +1652,23 @@ static bool LF27CreateElementClass(NSString **outError) {
     } @catch (NSException *e) { LF27RecordException(@"alert", e); }
 }
 
+- (void)alert {
+    [self alertWithUserEscalation:NO];
+}
+
+- (void)expandFromUserTap {
+    if (!self.element) return;
+    if (self.currentLayoutMode == 3 && self.panel.isExpanded) return;
+    CFAbsoluteTime now = NSProcessInfo.processInfo.systemUptime;
+    if ((now - self.lastExpandTapTime) < 0.35) return;
+    self.lastExpandTapTime = now;
+    ++gLF27TapExpandHits;
+    [self alertWithUserEscalation:YES];
+}
+
 - (void)tap:(UITapGestureRecognizer *)tap {
     if (tap.state == UIGestureRecognizerStateRecognized) {
-        if (self.currentLayoutMode != 3 && !self.panel.isExpanded) [self alert];
-        else [self dismissExpanded:@"LF27 compact tap"];
+        [self expandFromUserTap];
     }
 }
 
@@ -1412,20 +1708,23 @@ static bool LF27CreateElementClass(NSString **outError) {
 - (void)applyTransitionLayoutInContainer:(UIView *)container targetSize:(CGSize)size expanding:(BOOL)expanding {
     UIView *panel = self.panel.view;
     if (!container || !panel) return;
-    BOOL hasValidSize = std::isfinite(size.width) && std::isfinite(size.height) && size.width > 0 && size.height > 0;
     CGSize desired = self.panel.preferredContentSize;
     if (std::isfinite(desired.width) && std::isfinite(desired.height) && desired.width > 0 && desired.height > 0) {
-        CGFloat cx = hasValidSize ? size.width * 0.5 : CGRectGetMidX(container.bounds);
-        CGFloat cy = hasValidSize ? size.height * 0.5 : CGRectGetMidY(container.bounds);
-        panel.frame = CGRectMake(cx - desired.width * 0.5, cy - desired.height * 0.5, desired.width, desired.height);
+        CGPoint center = LF27VisibleCenterInContainer(container, size, desired, YES);
+        panel.bounds = CGRectMake(0, 0, desired.width, desired.height);
+        panel.center = center;
     }
     UIView *leading = self.cachedLeadingView ?: (gSelLeadingView && [self.element respondsToSelector:gSelLeadingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLeadingView) : nil);
     if ([leading isKindOfClass:UIView.class]) self.cachedLeadingView = leading;
+    UIView *minimal = self.cachedMinimalView ?: (gSelMinimalView && [self.element respondsToSelector:gSelMinimalView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelMinimalView) : nil);
+    if ([minimal isKindOfClass:UIView.class]) self.cachedMinimalView = minimal;
 
     BOOL suppressed = LF27ElementSuppressed(self.element);
     BOOL canShow = expanding && self.panel.isReady && self.panel.available && !suppressed;
     self.cachedLeadingView.alpha = expanding ? 0.0 : 1.0;
     self.cachedLeadingView.userInteractionEnabled = !expanding;
+    self.cachedMinimalView.alpha = expanding ? 0.0 : 1.0;
+    self.cachedMinimalView.userInteractionEnabled = !expanding;
     panel.hidden = !self.panel.isReady || !self.panel.available || suppressed;
     panel.alpha = canShow ? 1.0 : 0.0;
     panel.userInteractionEnabled = canShow;
@@ -1460,16 +1759,18 @@ static bool LF27CreateElementClass(NSString **outError) {
         BOOL displayAllowed = !container.window || container.window.screen == UIScreen.mainScreen;
         if (!displayAllowed) { self.manager.presentationSuppressed = YES; [self.manager requestRefresh]; }
         BOOL suppressed = LF27ElementSuppressed(self.element) || !displayAllowed;
-        // Keep full unclipped panel size centered inside the SystemAperture container (matching iOS 27.3),
-        // letting the rounded container clip smoothly during expand/collapse without re-laying out sublayers.
+        // Keep full unclipped panel size centered inside the visible SystemAperture container (matching iOS 27.3
+        // in both portrait and rotated landscape where SAUIElementView contentView bounds may remain untransposed).
         CGRect targetBounds = CGRectMake(0, 0, desired.width, desired.height);
         if (!CGRectEqualToRect(panel.bounds, targetBounds)) panel.bounds = targetBounds;
-        CGPoint targetCenter = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        CGPoint targetCenter = LF27VisibleCenterInContainer(container, CGSizeZero, desired, NO);
         if (fabs(panel.center.x - targetCenter.x) > 0.01 || fabs(panel.center.y - targetCenter.y) > 0.01)
             panel.center = targetCenter;
 
         UIView *leading = self.cachedLeadingView ?: (gSelLeadingView && [self.element respondsToSelector:gSelLeadingView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelLeadingView) : nil);
         if ([leading isKindOfClass:UIView.class]) self.cachedLeadingView = leading;
+        UIView *minimal = self.cachedMinimalView ?: (gSelMinimalView && [self.element respondsToSelector:gSelMinimalView] ? ((id(*)(id, SEL))objc_msgSend)(self.element, gSelMinimalView) : nil);
+        if ([minimal isKindOfClass:UIView.class]) self.cachedMinimalView = minimal;
 
         if (!self.transitioning) {
             BOOL canShow = expanded && self.panel.isReady && self.panel.available && !suppressed;
@@ -1484,6 +1785,8 @@ static bool LF27CreateElementClass(NSString **outError) {
             panel.userInteractionEnabled = canShow;
             self.cachedLeadingView.alpha = expanded ? 0.0 : 1.0;
             self.cachedLeadingView.userInteractionEnabled = !expanded;
+            self.cachedMinimalView.alpha = expanded ? 0.0 : 1.0;
+            self.cachedMinimalView.userInteractionEnabled = !expanded;
         }
 
         if (!expanded) {
@@ -1494,6 +1797,24 @@ static bool LF27CreateElementClass(NSString **outError) {
             }
             self.sensorShadowQueried = NO;
             return;
+        }
+
+        // Exact iOS 27.3 updateOrientation (0x22a72a744): hide top sensor-obstruction shadow in landscape
+        // where the Dynamic Island cutout sits beside the panel rather than obstructing the top beam.
+        BOOL isLandscape = LF27IsLandscapeContainer(container, LF27FindApertureContainer(container));
+        if (isLandscape) {
+            if (self.lastSensorShadowVisible || !self.lastSensorShadowLandscape) {
+                self.lastSensorShadowVisible = NO;
+                self.lastSensorShadowLandscape = YES;
+                self.lastShadowBounds = CGRectZero;
+                [self.panel setSensorShadowApertureFrame:CGRectZero visible:NO];
+            }
+            self.sensorShadowQueried = NO;
+            return;
+        }
+        if (self.lastSensorShadowLandscape) {
+            self.lastSensorShadowLandscape = NO;
+            self.sensorShadowQueried = NO;
         }
 
         if (self.sensorShadowQueried && CGRectEqualToRect(bounds, self.lastShadowBounds)) return;
@@ -2448,6 +2769,43 @@ static bool LF27InstallHooks(NSString **outError) {
         SEL propUpdateSEL = sel_registerName("_propertyUpdateBlockArrayForPropertyIdentity:ofObject:withDescription:withTransitionDescription:forceSingle:behaviorSettingsArray:updateDescriptionsArray:");
         if (method(avcCls, propUpdateSEL, "@", {"@", "@", "@", "@", "B", "^@", "^@"})) {
             gPropHookInstalled = LF27HookObjCMethod(avcCls, propUpdateSEL, (IMP)LF27AVCPropertyUpdateBlocks, (IMP *)&gOriginalAVCPropertyUpdateBlocks);
+        }
+        SEL containerTapSEL = sel_registerName("_handleContainerTapAction:");
+        if (method(avcCls, containerTapSEL, "B", {"@"})) {
+            LF27HookObjCMethod(avcCls, containerTapSEL, (IMP)LF27AVCHandleContainerTapAction, (IMP *)&gOriginalAVCHandleContainerTapAction);
+        }
+    }
+    Class evcCls = NSClassFromString(@"SAUIElementViewController");
+    Class evcSuperCls = NSClassFromString(@"SAUILayoutSpecifyingElementViewController");
+    SEL handleTapSEL = sel_registerName("handleTap:");
+    if (evcCls) {
+        if (method(evcCls, handleTapSEL, "B", {"@"})) {
+            LF27HookObjCMethod(evcCls, handleTapSEL, (IMP)LF27EVCHandleTap, (IMP *)&gOriginalEVCHandleTap);
+        }
+        SEL handleElTapSEL = sel_registerName("handleElementTap:");
+        if (method(evcCls, handleElTapSEL, "B", {"@"})) {
+            LF27HookObjCMethod(evcCls, handleElTapSEL, (IMP)LF27EVCHandleElementTap, (IMP *)&gOriginalEVCHandleElementTap);
+        }
+    }
+    if (evcSuperCls && evcSuperCls != evcCls && method(evcSuperCls, handleTapSEL, "B", {"@"})) {
+        Method subM = evcCls ? class_getInstanceMethod(evcCls, handleTapSEL) : nullptr;
+        Method supM = class_getInstanceMethod(evcSuperCls, handleTapSEL);
+        if (supM && (!subM || method_getImplementation(supM) != method_getImplementation(subM))) {
+            LF27HookObjCMethod(evcSuperCls, handleTapSEL, (IMP)LF27EVCSuperHandleTap, (IMP *)&gOriginalEVCSuperHandleTap);
+        }
+    }
+    Class elemViewCls = NSClassFromString(@"SAUIElementView");
+    if (elemViewCls) {
+        SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
+        if (method(elemViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
+            LF27HookObjCMethod(elemViewCls, hitTestSEL, (IMP)LF27ElementViewHitTest, (IMP *)&gOriginalElementViewHitTest);
+        }
+    }
+    Class containerViewCls = NSClassFromString(@"SBSystemApertureContainerView");
+    if (containerViewCls) {
+        SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
+        if (method(containerViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
+            LF27HookObjCMethod(containerViewCls, hitTestSEL, (IMP)LF27ContainerViewHitTest, (IMP *)&gOriginalContainerViewHitTest);
         }
     }
     installed = gOriginalSetLevel != nullptr;

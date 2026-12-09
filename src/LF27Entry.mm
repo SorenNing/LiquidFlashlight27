@@ -7,7 +7,7 @@
 static void LF27WriteEntryDiag(NSString *stage, NSString *dylibPath, NSString *bundlePath, NSString *error) {
     @try {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.11";
+        d[@"version"] = @"0.1.12";
         d[@"stage"] = stage ?: @"unknown";
         if (dylibPath) d[@"dylibPath"] = dylibPath;
         if (bundlePath) d[@"bundlePath"] = bundlePath;

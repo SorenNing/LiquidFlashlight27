@@ -210,7 +210,7 @@ def source_contracts():
     assert '0.96, 0.065' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.11' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.12' in ctl
 
     # 0.1.9+0.1.10+0.1.11 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
     # collapsed panel.hidden / sensor-shadow query cache / 60Hz min floor / refresh echo guard /
@@ -242,6 +242,34 @@ def source_contracts():
     assert 'flushTorchStateAsync' in body(source, '- (void)scheduleTorchStateSave')
     assert 'gHWWorkerScheduled' in body(source, '- (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width')
     assert 'self.state.panel.isInteracting' in body(source, '- (void)panelRequestedIntensity:(double)intensity width:(double)width')
+
+    # 0.1.12 contracts: detached minimal-orb tap-to-expand + landscape centering/hitTest/sensor-shadow fix.
+    assert 'LF27AVCHandleContainerTapAction' in source and '_handleContainerTapAction:' in source
+    assert 'LF27EVCHandleTap' in source and 'LF27EVCSuperHandleTap' in source and 'handleTap:' in source
+    assert 'LF27EVCHandleElementTap' in source and 'handleElementTap:' in source
+    assert 'LF27ElementViewHitTest' in source and 'SAUIElementView' in source and 'hitTest:withEvent:' in source
+    assert 'LF27ContainerViewHitTest' in source and 'SBSystemApertureContainerView' in source
+    assert 'LF27FindApertureContainer' in source and 'SBSystemApertureContainerView' in source
+    assert 'LF27VisibleCenterInContainer' in source and 'LF27IsLandscapeContainer' in source
+    assert 'fmin(size.width, size.height) > 150.0' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
+    assert 'fmin(b.size.width, b.size.height) > 150.0' in body(source, 'static double LF27ContainerDescCornerRadius(id self, SEL cmd)')
+    assert 'SAUIElementViewController' in source and 'SAUILayoutSpecifyingElementViewController' in source
+    assert 'd[@"version"] = @"0.1.12";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
+    assert 'd[@"version"] = @"0.1.12";' in (ROOT / 'src/LF27Entry.mm').read_text()
+    tap_body = body(source, '- (void)tap:(UITapGestureRecognizer *)tap')
+    assert '[self expandFromUserTap];' in tap_body and 'dismissExpanded' not in tap_body
+    expand_tap_body = body(source, '- (void)expandFromUserTap')
+    assert '[self alertWithUserEscalation:YES];' in expand_tap_body and '0.35' in expand_tap_body
+    alert_body = body(source, '- (void)alertWithUserEscalation:(BOOL)fromUserTap')
+    assert 'gSelSetPreferredLayoutModeReason' in alert_body and '3LL, 3LL' in alert_body
+    assert 'gSelExpandFromUserAction' in alert_body and '!fromUserTap && !s.alertAssertion' in alert_body
+    dismiss_body = body(source, '- (void)dismissExpanded:(NSString *)reason')
+    assert 'gSelSetPreferredLayoutModeReason' in dismiss_body and '2LL, 3LL' in dismiss_body
+    trans_body = body(source, '- (void)applyTransitionLayoutInContainer:(UIView *)container targetSize:(CGSize)size expanding:(BOOL)expanding')
+    assert 'LF27VisibleCenterInContainer' in trans_body
+    assert 'self.cachedMinimalView.alpha' in trans_body and 'self.cachedMinimalView.userInteractionEnabled' in trans_body
+    assert 'LF27VisibleCenterInContainer' in layout and 'LF27IsLandscapeContainer' in layout
+    assert 'self.cachedMinimalView.alpha' in layout and 'self.cachedMinimalView.userInteractionEnabled' in layout
 
 
 def main():
