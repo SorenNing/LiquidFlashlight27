@@ -5,6 +5,14 @@ import argparse,gzip,hashlib,io,json,lzma,plistlib,shutil,struct,subprocess,sys,
 P=Path(__file__).resolve().parents[1]
 PKG='com.ning.liquidflashlight27'
 RESOURCE=P/'firmware-original/24C5058a__iPhone16,2/System/Library/PrivateFrameworks/SpringBoard.framework'
+POSTINST=(
+ '#!/bin/sh\n'
+ 'PATH="/usr/bin:/bin:/usr/sbin:/sbin:/var/jb/usr/bin:/var/jb/bin:$PATH"\n'
+ 'for p in mediaserverd cameracaptured; do\n'
+ '    killall -9 "$p" >/dev/null 2>&1 || launchctl kickstart -k "system/com.apple.$p" >/dev/null 2>&1 || true\n'
+ 'done\n'
+ 'exit 0\n'
+).encode()
 def run(args):
  print('+',' '.join(map(str,args)),flush=True)
  subprocess.run(list(map(str,args)),check=True,cwd=P)
@@ -26,7 +34,8 @@ def pack(stage,out,arch):
  control+='Installed-Size: '+str((sum(x.stat().st_size for x in files)+1023)//1024)+'\n'
  md5=''.join(hashlib.md5(f.read_bytes()).hexdigest()+'  '+str(f.relative_to(stage))+'\n' for f in files)
  entries=[(str(f.relative_to(stage)),f.read_bytes(),0o755 if f.suffix=='.dylib' else 0o644) for f in files]
- parts=[('debian-binary',b'2.0\n'),('control.tar.gz',gzip.compress(tarpack([('control',control.encode(),0o644),('md5sums',md5.encode(),0o644)]),mtime=0)),('data.tar.xz',lzma.compress(tarpack(entries),format=lzma.FORMAT_XZ,check=lzma.CHECK_CRC64,filters=[{'id':lzma.FILTER_LZMA2,'preset':9|lzma.PRESET_EXTREME,'dict_size':1<<20}]))]
+ ctl_entries=[('control',control.encode(),0o644),('md5sums',md5.encode(),0o644),('postinst',POSTINST,0o755)]
+ parts=[('debian-binary',b'2.0\n'),('control.tar.gz',gzip.compress(tarpack(ctl_entries),mtime=0)),('data.tar.xz',lzma.compress(tarpack(entries),format=lzma.FORMAT_XZ,check=lzma.CHECK_CRC64,filters=[{'id':lzma.FILTER_LZMA2,'preset':9|lzma.PRESET_EXTREME,'dict_size':1<<20}]))]
  result=bytearray(b'!<arch>\n')
  for name,data in parts:
   result+=f'{name+"/":<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(data):<10}`\n'.encode()+data
@@ -34,12 +43,13 @@ def pack(stage,out,arch):
  out.write_bytes(result)
  from verify import verify_deb
  return verify_deb(out,arch)
-def build(arch,sdk):
- out=P/'build'/arch;out.mkdir(parents=True,exist_ok=True)
- common=['xcrun','--sdk','iphoneos','clang++','-target',arch+'-apple-ios17.0','-isysroot',sdk,'-fblocks','-O2','-fvisibility=hidden','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-I',P/'backend','-I',P/'frontend','-I',P/'integration']
+def compile_slice(slice_arch,sdk,cache):
+ if slice_arch in cache:return cache[slice_arch]
+ out=P/'build'/'slices'/slice_arch;out.mkdir(parents=True,exist_ok=True)
+ common=['xcrun','--sdk','iphoneos','clang++','-target',slice_arch+'-apple-ios17.0','-isysroot',sdk,'-fblocks','-O2','-fvisibility=hidden','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-I',P/'backend','-I',P/'frontend','-I',P/'integration']
  cores=[P/'backend/LF27BeamProtocol.c',P/'backend/LF27BackendCore.c']
  targets=[('LiquidFlashlight27',[*sorted((P/'src').glob('*.mm')),*sorted((P/'frontend').glob('*.mm')),*sorted((P/'integration').glob('*.mm')),P/'backend/LF27TorchBridge.mm',*cores]),('LiquidFlashlight27Media',[P/'backend/LF27Media.mm',*cores])]
- products=[]
+ built={}
  for name,sources in targets:
   assert sources and all(x.is_file() for x in sources),(name,sources)
   objects=[]
@@ -59,8 +69,31 @@ def build(arch,sdk):
   undefined=subprocess.check_output(['nm','-u',dst],text=True)
   assert not any('LF27' in line for line in undefined.splitlines()),('unresolved internal symbol',undefined)
   b=dst.read_bytes();cpu,sub=struct.unpack_from('<II',b,4)
-  assert b[:4]==b'\xcf\xfa\xed\xfe' and cpu==0x100000c and sub==(0x80000002 if arch=='arm64e' else 0),(name,hex(cpu),hex(sub))
-  products.append((name,dst))
+  assert b[:4]==b'\xcf\xfa\xed\xfe' and cpu==0x100000c and sub==(0x80000002 if slice_arch=='arm64e' else 0),(name,hex(cpu),hex(sub))
+  built[name]=dst
+ cache[slice_arch]=built
+ return built
+def build(arch,sdk,slice_cache=None):
+ if slice_cache is None:slice_cache={}
+ out=P/'build'/arch;out.mkdir(parents=True,exist_ok=True)
+ products=[]
+ if arch=='arm64e':
+  arm64e=compile_slice('arm64e',sdk,slice_cache)
+  for name in ('LiquidFlashlight27','LiquidFlashlight27Media'):
+   dst=out/(name+'.dylib');shutil.copyfile(arm64e[name],dst)
+   run(['codesign','--verify','--strict','--all-architectures',dst])
+   products.append((name,dst))
+ else:
+  # Normal Rootless (iphoneos-arm64.deb) must carry Fat arm64 + arm64e slices so
+  # A12+ arm64e SpringBoard/mediaserverd/cameracaptured processes on Dopamine/NathanLR load it.
+  arm64=compile_slice('arm64',sdk,slice_cache)
+  arm64e=compile_slice('arm64e',sdk,slice_cache)
+  for name in ('LiquidFlashlight27','LiquidFlashlight27Media'):
+   dst=out/(name+'.dylib')
+   run(['lipo','-create','-output',dst,arm64[name],arm64e[name]])
+   run(['codesign','--force','--sign','-','--timestamp=none',dst])
+   run(['codesign','--verify','--strict','--all-architectures',dst])
+   products.append((name,dst))
  stage=out/'stage'
  if stage.exists():shutil.rmtree(stage)
  root=stage/('var/jb' if arch=='arm64' else '')
@@ -82,7 +115,8 @@ if __name__=='__main__':
  ap=argparse.ArgumentParser();ap.add_argument('--arch',choices=['both','arm64','arm64e'],default='both');a=ap.parse_args()
  if sys.platform!='darwin':raise SystemExit('Requires macOS Xcode; local portable tests are not an iOS build.')
  sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
- rows=[build(arch,sdk) for arch in (['arm64','arm64e'] if a.arch=='both' else [a.arch])]
+ cache={}
+ rows=[build(arch,sdk,cache) for arch in (['arm64','arm64e'] if a.arch=='both' else [a.arch])]
  (P/'dist/build-receipt.json').write_text(json.dumps(rows,indent=2)+'\n')
  (P/'dist/SHA256SUMS').write_text(''.join(x['sha256']+'  '+x['file']+'\n' for x in rows))
  print(json.dumps(rows,indent=2))

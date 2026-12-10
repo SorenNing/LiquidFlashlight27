@@ -144,7 +144,10 @@ using namespace LF27ABI;
 @property(nonatomic) double width;
 @property(nonatomic) double savedIntensity;
 @property(nonatomic) unsigned retries;
+@property(nonatomic) BOOL pendingAsyncReadFollowup;
 - (void)start;
+- (void)startFromUserAction;
+- (id)ensureHardwareBound;
 - (void)refresh;
 - (void)requestRefresh;
 - (void)stop;
@@ -483,7 +486,7 @@ static void LF27WriteDiag(NSString *stage, NSString *detail, NSDictionary *extra
     @try {
         dispatch_queue_t queue = LF27BackgroundQueue();
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.14";
+        d[@"version"] = @"0.1.15";
         d[@"stage"] = stage ?: @"unknown";
         d[@"propHookInstalled"] = @(gPropHookInstalled);
         d[@"propSpringHits"] = @(gLF27PropSpringHits);
@@ -1395,17 +1398,27 @@ static LF27HookMsgFn LF27TryHookMsgLib(const char *path) {
 static LF27HookMsgFn LF27FindHookMessageEx(void) {
     if (void *sym = dlsym(RTLD_DEFAULT, "MSHookMessageEx"))
         return reinterpret_cast<LF27HookMsgFn>(sym);
+    const char *rel[] = {
+        "/usr/lib/libellekit.dylib",
+        "/usr/lib/libsubstrate.dylib",
+        "/usr/lib/libhooker.dylib",
+        "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
+    };
     Dl_info info = {};
     if (dladdr(reinterpret_cast<const void *>(&LF27FindHookMessageEx), &info) && info.dli_fname) {
         char base[1024];
         snprintf(base, sizeof(base), "%s", info.dli_fname);
-        const char *rel[] = {
-            "/usr/lib/libellekit.dylib",
-            "/usr/lib/libsubstrate.dylib",
-            "/usr/lib/libhooker.dylib",
-            "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
-        };
-        for (int depth = 0; depth < 6; ++depth) {
+        char *firstSlash = strrchr(base, '/');
+        if (firstSlash && firstSlash != base) {
+            *firstSlash = '\0';
+            for (unsigned r = 0; r < sizeof(rel) / sizeof(rel[0]); ++r) {
+                char jbCand[1280];
+                snprintf(jbCand, sizeof(jbCand), "%s/.jbroot%s", base, rel[r]);
+                if (LF27HookMsgFn fn = LF27TryHookMsgLib(jbCand)) return fn;
+            }
+        }
+        snprintf(base, sizeof(base), "%s", info.dli_fname);
+        for (int depth = 0; depth < 8; ++depth) {
             char *slash = strrchr(base, '/');
             if (!slash || slash == base) break;
             *slash = '\0';
@@ -1413,6 +1426,16 @@ static LF27HookMsgFn LF27FindHookMessageEx(void) {
                 char candidate[1280];
                 snprintf(candidate, sizeof(candidate), "%s%s", base, rel[r]);
                 if (LF27HookMsgFn fn = LF27TryHookMsgLib(candidate)) return fn;
+            }
+        }
+    }
+    typedef const char *(*LF27JBRootFn)(const char *);
+    LF27JBRootFn jbrootFn = reinterpret_cast<LF27JBRootFn>(dlsym(RTLD_DEFAULT, "jbroot"));
+    if (jbrootFn) {
+        for (unsigned r = 0; r < sizeof(rel) / sizeof(rel[0]); ++r) {
+            const char *resolved = jbrootFn(rel[r]);
+            if (resolved && resolved[0]) {
+                if (LF27HookMsgFn fn = LF27TryHookMsgLib(resolved)) return fn;
             }
         }
     }
@@ -2193,6 +2216,21 @@ static id LF27MainWindowScene(void) {
         }
         return scene;
     }
+    id connected = get(app, "connectedScenes");
+    if ([connected isKindOfClass:NSSet.class]) {
+        id fallback = nil;
+        for (id scene in (NSSet *)connected) {
+            if (object(scene, "isExternalDisplayWindowScene", "B") && boolean(scene, "isExternalDisplayWindowScene"))
+                continue;
+            id ctrl = get(scene, "systemApertureController");
+            if (object(ctrl, "registerElement:", "@", {"@"})) {
+                if (object(scene, "isMainDisplayWindowScene", "B") && boolean(scene, "isMainDisplayWindowScene"))
+                    return scene;
+                if (!fallback) fallback = scene;
+            }
+        }
+        if (fallback) return fallback;
+    }
     return nil;
 }
 
@@ -2311,22 +2349,67 @@ static id LF27ApertureController(void) {
         [self setBrightness:actual];
 }
 
+- (void)startFromUserAction {
+    if (self.started || self.terminating) return;
+    self.retries = 0;
+    [self start];
+}
+
+- (id)ensureHardwareBound {
+    if (!NSThread.isMainThread || !self.torch) return nil;
+    if (!gIvarTorchFlashlight) {
+        gIvarTorchFlashlight = class_getInstanceVariable([self.torch class], "_flashlight");
+    }
+    if (!gCachedTorchQueue) {
+        id torchQueue = ivarObject(self.torch, "_flashlightQueue");
+        Class osQueueCls = NSClassFromString(@"OS_dispatch_queue");
+        if (torchQueue && osQueueCls && [torchQueue isKindOfClass:osQueueCls]) {
+            gCachedTorchQueue = (dispatch_queue_t)torchQueue;
+        }
+    }
+    id hw = gIvarTorchFlashlight ? object_getIvar(self.torch, gIvarTorchFlashlight) : ivarObject(self.torch, "_flashlight");
+    if (!hw) return nil;
+    if (hw != self.observedFlashlight) {
+        if (self.observingHardware && self.observedFlashlight) {
+            @try {
+                [self.observedFlashlight removeObserver:self forKeyPath:@"flashlightLevel" context:&gHardwareKVO];
+            } @catch (NSException *) {}
+            self.observingHardware = NO;
+        }
+        self.observedFlashlight = hw;
+        gHWFlashlightClass = [hw class];
+        gHWAsyncSetterSupported = object(hw, "setFlashlightLevel:withError:", "B", {"f", "^@"});
+        if (self.started && !self.terminating) {
+            @try {
+                [hw addObserver:self forKeyPath:@"flashlightLevel" options:0 context:&gHardwareKVO];
+                self.observingHardware = YES;
+            } @catch (NSException *exception) {
+                NSLog(@"[LF27] Hardware KVO unavailable: %@; setter and SBUI observer remain active", exception.name);
+            }
+        }
+    }
+    return hw;
+}
+
 - (void)start {
     if (self.started || self.terminating) return;
     @try {
+        // Install hooks eagerly once SBUIFlashlightController is loaded so user flashlight toggles
+        // can wake up startFromUserAction even if startup retries happened before first unlock.
+        NSString *hookError = nil;
+        LF27InstallHooks(&hookError);
+
         Class cls = NSClassFromString(@"SBUIFlashlightController");
         self.torch = get(cls, "sharedInstance");
         BOOL valid = object(self.torch, "level", "Q") && object(self.torch, "isAvailable", "B") &&
             object(self.torch, "isOverheated", "B") && object(self.torch, "_setFlashlightLevel:", "v", {"f"}) &&
             object(self.torch, "turnFlashlightOnForReason:", "v", {"@"}) && object(self.torch, "turnFlashlightOffForReason:", "v", {"@"}) &&
             object(self.torch, "addObserver:", "v", {"@"}) && object(self.torch, "removeObserver:", "v", {"@"});
-        id hardware = ivarObject(self.torch, "_flashlight");
-        valid = valid && object(hardware, "flashlightLevel", "f");
         id aperture = LF27ApertureController();
         NSString *elemError = nil;
         BOOL elemOK = LF27CreateElementClass(&elemError);
         if (!valid || !aperture || !elemOK) {
-            NSString *why = !valid ? @"SBUIFlashlightController/_flashlight ABI unavailable"
+            NSString *why = !valid ? @"SBUIFlashlightController ABI unavailable"
                           : !aperture ? @"systemApertureControllerForMainDisplay not ready yet"
                           : (elemError ?: @"element class creation failed");
             if (++self.retries <= 30) {
@@ -2335,11 +2418,11 @@ static id LF27ApertureController(void) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [weakSelf start]; });
             } else {
                 LF27WriteDiag(@"start-failed", why, @{@"retries": @(self.retries)});
-                NSLog(@"[LF27] Integration disabled: %@", why);
+                NSLog(@"[LF27] Integration deferred until user action: %@", why);
             }
             return;
         }
-        NSString *hookError = nil;
+        hookError = nil;
         if (!LF27InstallHooks(&hookError)) {
             LF27WriteDiag(@"hooks-failed", hookError ?: @"hook installation failed", nil);
             NSLog(@"[LF27] Integration disabled: %@", hookError);
@@ -2348,23 +2431,13 @@ static id LF27ApertureController(void) {
         self.started = YES;
         self.writesEnabled = YES;
         gIvarTorchFlashlight = self.torch ? class_getInstanceVariable([self.torch class], "_flashlight") : nullptr;
-        gHWFlashlightClass = hardware ? [hardware class] : Nil;
-        id torchQueue = ivarObject(self.torch, "_flashlightQueue");
-        Class osQueueCls = NSClassFromString(@"OS_dispatch_queue");
-        gCachedTorchQueue = (torchQueue && osQueueCls && [torchQueue isKindOfClass:osQueueCls]) ? (dispatch_queue_t)torchQueue : nil;
-        gHWAsyncSetterSupported = (hardware && object(hardware, "setFlashlightLevel:withError:", "B", {"f", "^@"}));
+        id hardware = [self ensureHardwareBound];
         LF27TorchBridgeConfigureBrightness(LF27BrightnessSet, LF27BrightnessRead, (__bridge void *)self);
         set(self.torch, "addObserver:", self);
-        self.observedFlashlight = hardware;
-        @try {
-            [hardware addObserver:self forKeyPath:@"flashlightLevel" options:0 context:&gHardwareKVO];
-            self.observingHardware = YES;
-        } @catch (NSException *exception) {
-            NSLog(@"[LF27] Hardware KVO unavailable: %@; setter and SBUI observer remain active", exception.name);
-        }
         LF27PublishBeamWidth(self.width, false);
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
             LF27BackendChanged, CFSTR(LF27_STATUS_CHANNEL), nullptr, CFNotificationSuspensionBehaviorDeliverImmediately);
+        LF27WriteDiag(@"started", hardware ? @"integration active (hw bound)" : @"integration active (hw lazy)", nil);
         [self refresh];
     } @catch (NSException *e) {
         LF27RecordException(@"start-exception", e);
@@ -2373,20 +2446,33 @@ static id LF27ApertureController(void) {
 
 - (bool)readBrightness:(double *)value {
     if (!value || !NSThread.isMainThread || !self.torch) return false;
-    id hw = gIvarTorchFlashlight ? object_getIvar(self.torch, gIvarTorchFlashlight) : ivarObject(self.torch, "_flashlight");
-    if (!hw) return false;
-    SEL levelSel = gSelHWFlashlightLevel ?: sel_registerName("flashlightLevel");
-    if (gHWFlashlightClass && [hw class] == gHWFlashlightClass) {
-        float actual = ((float(*)(id, SEL))objc_msgSend)(hw, levelSel);
-        if (!std::isfinite(actual) || actual < 0 || actual > 1) return false;
-        *value = actual;
+    id hw = [self ensureHardwareBound];
+    if (hw) {
+        SEL levelSel = gSelHWFlashlightLevel ?: sel_registerName("flashlightLevel");
+        if ((gHWFlashlightClass && [hw class] == gHWFlashlightClass) || object(hw, "flashlightLevel", "f")) {
+            float actual = ((float(*)(id, SEL))objc_msgSend)(hw, levelSel);
+            if (std::isfinite(actual) && actual >= 0 && actual <= 1) {
+                *value = actual;
+                return true;
+            }
+        }
+    }
+    if (object(self.torch, "level", "Q")) {
+        unsigned long long lvl = ((unsigned long long(*)(id, SEL))objc_msgSend)(self.torch, gSelTorchLevel ?: sel_registerName("level"));
+        *value = (lvl == 0) ? 0.0 : fmin(1.0, (double)lvl / 4.0);
+        if (lvl > 0 && !self.pendingAsyncReadFollowup && self.started && !self.terminating) {
+            self.pendingAsyncReadFollowup = YES;
+            __weak LF27ActivityManager *weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                LF27ActivityManager *s = weakSelf;
+                if (!s) return;
+                s.pendingAsyncReadFollowup = NO;
+                if (s.started && !s.terminating) [s requestRefresh];
+            });
+        }
         return true;
     }
-    if (!object(hw, "flashlightLevel", "f")) return false;
-    float actual = ((float(*)(id, SEL))objc_msgSend)(hw, levelSel);
-    if (!std::isfinite(actual) || actual < 0 || actual > 1) return false;
-    *value = actual;
-    return true;
+    return false;
 }
 
 - (bool)setBrightness:(double)value {
@@ -2623,7 +2709,7 @@ static id LF27ApertureController(void) {
 }
 
 - (void)enqueueAsyncHardwareIntensity:(double)intensity width:(double)width {
-    id hw = gIvarTorchFlashlight ? object_getIvar(self.torch, gIvarTorchFlashlight) : ivarObject(self.torch, "_flashlight");
+    id hw = [self ensureHardwareBound];
     if (!hw || !gSelHWSetFlashlightLevel) {
         [self applyHardwareIntensity:intensity width:width];
         return;
@@ -2938,7 +3024,11 @@ static void LF27HardwareSetter(id self, SEL cmd, float level) {
     gOriginalSetLevel(self, cmd, level);
     if (level > 0 && LF27ShouldSuppressHardwareEcho()) return;
     if (gManager && gManager.applyingPanelWrite) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (self == gManager.torch) [gManager requestRefresh]; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gManager || gManager.terminating) return;
+        if (!gManager.started) [gManager startFromUserAction];
+        if (self == gManager.torch) [gManager requestRefresh];
+    });
 }
 
 static void LF27StockLevel(id self, SEL cmd, unsigned long long level) {
@@ -2946,7 +3036,12 @@ static void LF27StockLevel(id self, SEL cmd, unsigned long long level) {
         gOriginalStockLevel(self, cmd, level);
         return;
     }
-    if (gManager) gManager.stockManager = self;
+    if (gManager) {
+        gManager.stockManager = self;
+        if (level > 0 && !gManager.started && !gManager.terminating && NSThread.isMainThread) {
+            [gManager startFromUserAction];
+        }
+    }
     // Extra safety preemption: when our plugin is started and eligible to own presentation,
     // block SBFlashlightActivityManager from flashing a stock capsule frame on torch-on;
     // if registration or panel creation later fails, restoreStockActivityIfNeeded replays this safely.
@@ -2969,38 +3064,37 @@ static void LF27StockLevel(id self, SEL cmd, unsigned long long level) {
     if (level > 0 && LF27ShouldSuppressHardwareEcho()) return;
     if (gManager && gManager.applyingPanelWrite) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (gManager) {
-            gManager.stockManager = self;
-            [gManager requestRefresh];
-        }
+        if (!gManager || gManager.terminating) return;
+        gManager.stockManager = self;
+        if (!gManager.started) [gManager startFromUserAction];
+        [gManager requestRefresh];
     });
 }
 
 static bool LF27InstallHooks(NSString **outError) {
-    static bool tried = false, installed = false;
-    if (tried) return installed;
-    tried = true;
     LF27InitHotSelectors();
     Class torch = NSClassFromString(@"SBUIFlashlightController");
     Class stock = NSClassFromString(@"SBFlashlightActivityManager");
     SEL torchSEL = sel_registerName("_setFlashlightLevel:");
     SEL stockSEL = sel_registerName("flashlightLevelDidChange:");
-    if (!method(torch, torchSEL, "v", {"f"})) {
-        if (outError) *outError = @"SBUIFlashlightController _setFlashlightLevel: ABI mismatch";
-        return false;
+    if (!gOriginalSetLevel) {
+        if (!method(torch, torchSEL, "v", {"f"})) {
+            if (outError) *outError = @"SBUIFlashlightController _setFlashlightLevel: ABI mismatch";
+            return false;
+        }
+        if (!LF27HookObjCMethod(torch, torchSEL, (IMP)LF27HardwareSetter, (IMP *)&gOriginalSetLevel)) {
+            if (outError) *outError = @"Failed to hook SBUIFlashlightController _setFlashlightLevel:";
+            return false;
+        }
     }
-    if (!LF27HookObjCMethod(torch, torchSEL, (IMP)LF27HardwareSetter, (IMP *)&gOriginalSetLevel)) {
-        if (outError) *outError = @"Failed to hook SBUIFlashlightController _setFlashlightLevel:";
-        return false;
-    }
-    if (method(stock, stockSEL, "v", {"Q"})) {
+    if (!gOriginalStockLevel && method(stock, stockSEL, "v", {"Q"})) {
         LF27HookObjCMethod(stock, stockSEL, (IMP)LF27StockLevel, (IMP *)&gOriginalStockLevel);
     }
     // iOS 27.3 TallRect (~71.33pt continuous corner radius) target fed directly into SpringBoard's native spring
     // description (no global setIDCornerRadius: setter clamping that fights spring interpolation).
     Class descCls = NSClassFromString(@"SBSAContainerViewDescription");
     SEL crSEL = sel_registerName("cornerRadius");
-    if (descCls && method(descCls, crSEL, "d", {})) {
+    if (!gOriginalContainerDescCornerRadius && descCls && method(descCls, crSEL, "d", {})) {
         gDescHasBounds = method(descCls, gSelDescIdentity, "@", {}) && method(descCls, gSelDescBounds, @encode(CGRect), {});
         if (gDescHasBounds) {
             LF27HookObjCMethod(descCls, crSEL, (IMP)LF27ContainerDescCornerRadius, (IMP *)&gOriginalContainerDescCornerRadius);
@@ -3011,15 +3105,15 @@ static bool LF27InstallHooks(NSString **outError) {
     Class settingsCls = NSClassFromString(@"SBSystemApertureSettings");
     if (settingsCls) {
         SEL customTrSEL = sel_registerName("customInterfaceElementTransitionSettings");
-        if (method(settingsCls, customTrSEL, "@", {})) {
+        if (!gOriginalCustomTransitionSettings && method(settingsCls, customTrSEL, "@", {})) {
             LF27HookObjCMethod(settingsCls, customTrSEL, (IMP)LF27SettingsCustomTransition, (IMP *)&gOriginalCustomTransitionSettings);
         }
         SEL popTrSEL = sel_registerName("popToCustomInterfaceElementTransitionSettings");
-        if (method(settingsCls, popTrSEL, "@", {})) {
+        if (!gOriginalPopToCustomTransitionSettings && method(settingsCls, popTrSEL, "@", {})) {
             LF27HookObjCMethod(settingsCls, popTrSEL, (IMP)LF27SettingsPopToCustomTransition, (IMP *)&gOriginalPopToCustomTransitionSettings);
         }
         SEL compactTrSEL = sel_registerName("compactInterfaceElementTransitionSettings");
-        if (method(settingsCls, compactTrSEL, "@", {})) {
+        if (!gOriginalCompactTransitionSettings && method(settingsCls, compactTrSEL, "@", {})) {
             LF27HookObjCMethod(settingsCls, compactTrSEL, (IMP)LF27SettingsCompactTransition, (IMP *)&gOriginalCompactTransitionSettings);
         }
     }
@@ -3028,46 +3122,46 @@ static bool LF27InstallHooks(NSString **outError) {
     // our panel while allowing outside taps to collapse cleanly (O(1) single-bool exit when idle).
     Class avcCls = NSClassFromString(@"SBSystemApertureViewController");
     if (avcCls) {
-        gIvarAVCResizePan = class_getInstanceVariable(avcCls, "_resizePanGesture");
-        gIvarAVCLongPress = class_getInstanceVariable(avcCls, "_interactionLongPressGesture");
+        if (!gIvarAVCResizePan) gIvarAVCResizePan = class_getInstanceVariable(avcCls, "_resizePanGesture");
+        if (!gIvarAVCLongPress) gIvarAVCLongPress = class_getInstanceVariable(avcCls, "_interactionLongPressGesture");
         SEL recvSEL = sel_registerName("gestureRecognizer:shouldReceiveTouch:");
-        if (method(avcCls, recvSEL, "B", {"@", "@"})) {
+        if (!gOriginalAVCShouldReceiveTouch && method(avcCls, recvSEL, "B", {"@", "@"})) {
             LF27HookObjCMethod(avcCls, recvSEL, (IMP)LF27AVCShouldReceiveTouch, (IMP *)&gOriginalAVCShouldReceiveTouch);
         }
         SEL beginSEL = sel_registerName("gestureRecognizerShouldBegin:");
-        if (method(avcCls, beginSEL, "B", {"@"})) {
+        if (!gOriginalAVCShouldBegin && method(avcCls, beginSEL, "B", {"@"})) {
             LF27HookObjCMethod(avcCls, beginSEL, (IMP)LF27AVCShouldBegin, (IMP *)&gOriginalAVCShouldBegin);
         }
         SEL simSEL = sel_registerName("gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:");
-        if (method(avcCls, simSEL, "B", {"@", "@"})) {
+        if (!gOriginalAVCSimultaneous && method(avcCls, simSEL, "B", {"@", "@"})) {
             LF27HookObjCMethod(avcCls, simSEL, (IMP)LF27AVCSimultaneous, (IMP *)&gOriginalAVCSimultaneous);
         }
         SEL collapseSEL = sel_registerName("_collapseExpandedElementIfPossible");
-        if (method(avcCls, collapseSEL, "B", {})) {
+        if (!gOriginalAVCCollapse && method(avcCls, collapseSEL, "B", {})) {
             LF27HookObjCMethod(avcCls, collapseSEL, (IMP)LF27AVCCollapse, (IMP *)&gOriginalAVCCollapse);
         }
         SEL resizePanSEL = sel_registerName("_handleResizePan:");
-        if (method(avcCls, resizePanSEL, "v", {"@"})) {
+        if (!gOriginalAVCHandleResizePan && method(avcCls, resizePanSEL, "v", {"@"})) {
             LF27HookObjCMethod(avcCls, resizePanSEL, (IMP)LF27AVCHandleResizePan, (IMP *)&gOriginalAVCHandleResizePan);
         }
         SEL containerResizeSEL = sel_registerName("_handleContainerResizeGesture:");
-        if (method(avcCls, containerResizeSEL, "v", {"@"})) {
+        if (!gOriginalAVCHandleContainerResizeGesture && method(avcCls, containerResizeSEL, "v", {"@"})) {
             LF27HookObjCMethod(avcCls, containerResizeSEL, (IMP)LF27AVCHandleContainerResizeGesture, (IMP *)&gOriginalAVCHandleContainerResizeGesture);
         }
         SEL defaultPressSEL = sel_registerName("_handleContainerDefaultPressGesture:");
-        if (method(avcCls, defaultPressSEL, "v", {"@"})) {
+        if (!gOriginalAVCHandleContainerDefaultPressGesture && method(avcCls, defaultPressSEL, "v", {"@"})) {
             LF27HookObjCMethod(avcCls, defaultPressSEL, (IMP)LF27AVCHandleContainerDefaultPressGesture, (IMP *)&gOriginalAVCHandleContainerDefaultPressGesture);
         }
         SEL interactionLongPressSEL = sel_registerName("_handleInteractionLongPress:");
-        if (method(avcCls, interactionLongPressSEL, "v", {"@"})) {
+        if (!gOriginalAVCHandleInteractionLongPress && method(avcCls, interactionLongPressSEL, "v", {"@"})) {
             LF27HookObjCMethod(avcCls, interactionLongPressSEL, (IMP)LF27AVCHandleInteractionLongPress, (IMP *)&gOriginalAVCHandleInteractionLongPress);
         }
         SEL propUpdateSEL = sel_registerName("_propertyUpdateBlockArrayForPropertyIdentity:ofObject:withDescription:withTransitionDescription:forceSingle:behaviorSettingsArray:updateDescriptionsArray:");
-        if (method(avcCls, propUpdateSEL, "@", {"@", "@", "@", "@", "B", "^@", "^@"})) {
+        if (!gOriginalAVCPropertyUpdateBlocks && method(avcCls, propUpdateSEL, "@", {"@", "@", "@", "@", "B", "^@", "^@"})) {
             gPropHookInstalled = LF27HookObjCMethod(avcCls, propUpdateSEL, (IMP)LF27AVCPropertyUpdateBlocks, (IMP *)&gOriginalAVCPropertyUpdateBlocks);
         }
         SEL containerTapSEL = sel_registerName("_handleContainerTapAction:");
-        if (method(avcCls, containerTapSEL, "B", {"@"})) {
+        if (!gOriginalAVCHandleContainerTapAction && method(avcCls, containerTapSEL, "B", {"@"})) {
             LF27HookObjCMethod(avcCls, containerTapSEL, (IMP)LF27AVCHandleContainerTapAction, (IMP *)&gOriginalAVCHandleContainerTapAction);
         }
     }
@@ -3075,15 +3169,15 @@ static bool LF27InstallHooks(NSString **outError) {
     Class evcSuperCls = NSClassFromString(@"SAUILayoutSpecifyingElementViewController");
     SEL handleTapSEL = sel_registerName("handleTap:");
     if (evcCls) {
-        if (method(evcCls, handleTapSEL, "B", {"@"})) {
+        if (!gOriginalEVCHandleTap && method(evcCls, handleTapSEL, "B", {"@"})) {
             LF27HookObjCMethod(evcCls, handleTapSEL, (IMP)LF27EVCHandleTap, (IMP *)&gOriginalEVCHandleTap);
         }
         SEL handleElTapSEL = sel_registerName("handleElementTap:");
-        if (method(evcCls, handleElTapSEL, "B", {"@"})) {
+        if (!gOriginalEVCHandleElementTap && method(evcCls, handleElTapSEL, "B", {"@"})) {
             LF27HookObjCMethod(evcCls, handleElTapSEL, (IMP)LF27EVCHandleElementTap, (IMP *)&gOriginalEVCHandleElementTap);
         }
     }
-    if (evcSuperCls && evcSuperCls != evcCls && method(evcSuperCls, handleTapSEL, "B", {"@"})) {
+    if (!gOriginalEVCSuperHandleTap && evcSuperCls && evcSuperCls != evcCls && method(evcSuperCls, handleTapSEL, "B", {"@"})) {
         Method subM = evcCls ? class_getInstanceMethod(evcCls, handleTapSEL) : nullptr;
         Method supM = class_getInstanceMethod(evcSuperCls, handleTapSEL);
         if (supM && (!subM || method_getImplementation(supM) != method_getImplementation(subM))) {
@@ -3093,44 +3187,43 @@ static bool LF27InstallHooks(NSString **outError) {
     Class snapCls = evcSuperCls ?: evcCls;
     if (snapCls) {
         SEL insertSnapSEL = sel_registerName("_insertSnapshotView:");
-        if (method(snapCls, insertSnapSEL, "v", {"@"})) {
+        if (!gOriginalEVCInsertSnapshotView && method(snapCls, insertSnapSEL, "v", {"@"})) {
             LF27HookObjCMethod(snapCls, insertSnapSEL, (IMP)LF27EVCInsertSnapshotView, (IMP *)&gOriginalEVCInsertSnapshotView);
         }
     }
     Class elemViewCls = NSClassFromString(@"SAUIElementView");
     if (elemViewCls) {
         SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
-        if (method(elemViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
+        if (!gOriginalElementViewHitTest && method(elemViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
             LF27HookObjCMethod(elemViewCls, hitTestSEL, (IMP)LF27ElementViewHitTest, (IMP *)&gOriginalElementViewHitTest);
         }
     }
     Class containerViewCls = NSClassFromString(@"SBSystemApertureContainerView");
     if (containerViewCls) {
         SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
-        if (method(containerViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
+        if (!gOriginalContainerViewHitTest && method(containerViewCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
             LF27HookObjCMethod(containerViewCls, hitTestSEL, (IMP)LF27ContainerViewHitTest, (IMP *)&gOriginalContainerViewHitTest);
         }
         SEL setHitTestSEL = sel_registerName("setHitTestingEnabled:");
-        if (method(containerViewCls, setHitTestSEL, "v", {"B"})) {
+        if (!gOriginalContainerSetHitTestingEnabled && method(containerViewCls, setHitTestSEL, "v", {"B"})) {
             LF27HookObjCMethod(containerViewCls, setHitTestSEL, (IMP)LF27ContainerSetHitTestingEnabled, (IMP *)&gOriginalContainerSetHitTestingEnabled);
         }
     }
     Class apertureWinCls = NSClassFromString(@"SBSystemApertureWindow");
     if (apertureWinCls) {
         SEL hitTestSEL = sel_registerName("hitTest:withEvent:");
-        if (method(apertureWinCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
+        if (!gOriginalApertureWindowHitTest && method(apertureWinCls, hitTestSEL, "@", {@encode(CGPoint), "@"})) {
             LF27HookObjCMethod(apertureWinCls, hitTestSEL, (IMP)LF27ApertureWindowHitTest, (IMP *)&gOriginalApertureWindowHitTest);
         }
     }
     Class appCls = UIApplication.sharedApplication ? [UIApplication.sharedApplication class] : UIApplication.class;
     if (appCls) {
         SEL sendEventSEL = sel_registerName("sendEvent:");
-        if (method(appCls, sendEventSEL, "v", {"@"})) {
+        if (!gOriginalAppSendEvent && method(appCls, sendEventSEL, "v", {"@"})) {
             LF27HookObjCMethod(appCls, sendEventSEL, (IMP)LF27AppSendEvent, (IMP *)&gOriginalAppSendEvent);
         }
     }
-    installed = gOriginalSetLevel != nullptr;
-    return installed;
+    return gOriginalSetLevel != nullptr;
 }
 
 extern "C" void LF27InstallIntegration(NSBundle *resourceBundle) {
@@ -3138,19 +3231,21 @@ extern "C" void LF27InstallIntegration(NSBundle *resourceBundle) {
     dispatch_async(dispatch_get_main_queue(), ^{
         static dispatch_once_t once;
         dispatch_once(&once, ^{
-            if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+            NSString *bid = NSBundle.mainBundle.bundleIdentifier;
+            NSString *proc = NSProcessInfo.processInfo.processName;
+            if (![bid isEqualToString:@"com.apple.springboard"] && ![proc isEqualToString:@"SpringBoard"]) return;
             LF27InitHotSelectors();
             gManager = [LF27ActivityManager new];
             gManager.bundle = resourceBundle;
             NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
             [nc addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
                 (void)n;
-                dispatch_async(dispatch_get_main_queue(), ^{ if (!gManager.started) [gManager start]; });
+                dispatch_async(dispatch_get_main_queue(), ^{ if (!gManager.started) [gManager startFromUserAction]; });
             }];
             [nc addObserverForName:UISceneDidActivateNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
                 (void)n;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!gManager.started) [gManager start];
+                    if (!gManager.started) [gManager startFromUserAction];
                     else if (gManager.wasOn || gManager.element) [gManager requestRefresh];
                 });
             }];

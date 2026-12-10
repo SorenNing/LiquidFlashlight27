@@ -24,10 +24,10 @@ def signature_pages(b,off,size):
   pages+=n;directories+=1
  assert directories and pages
  return {'code_directories':directories,'code_pages_verified':pages}
-def verify_macho(b,arch):
+def verify_thin_macho(b,expected_sub):
  magic,cpu,sub=struct.unpack_from('<III',b)
  assert magic==0xfeedfacf and cpu==0x100000c
- assert sub==(0x80000002 if arch=='arm64e' else 0),(arch,hex(sub))
+ assert sub==expected_sub,(hex(expected_sub),hex(sub))
  p=32;sig=None;platform=None;encrypted=False;dependencies=[]
  for i in range(struct.unpack_from('<I',b,16)[0]):
   cmd,n=struct.unpack_from('<II',b,p);assert n>=8 and p+n<=len(b)
@@ -40,6 +40,24 @@ def verify_macho(b,arch):
   p+=n
  assert sig and platform==2 and not encrypted
  return {'cpusubtype':hex(sub),'platform':'iOS','dependencies':dependencies,**signature_pages(b,*sig)}
+def verify_macho(b,arch):
+ if arch=='arm64e':
+  return verify_thin_macho(b,0x80000002)
+ # Normal Rootless (iphoneos-arm64.deb) must be Fat (arm64 0x0 + arm64e 0x80000002).
+ fat_magic,nfat=struct.unpack_from('>II',b)
+ assert fat_magic==0xcafebabe and nfat==2,(arch,hex(fat_magic),nfat)
+ slices={};all_deps=[];total_pages=0;total_cds=0
+ for i in range(nfat):
+  cpu,sub,off,sz,align=struct.unpack_from('>IIIII',b,8+i*20)
+  assert cpu==0x100000c and off+sz<=len(b) and sub not in slices
+  info=verify_thin_macho(b[off:off+sz],sub)
+  slices[sub]=info
+  total_pages+=info['code_pages_verified']
+  total_cds+=info['code_directories']
+  for d in info['dependencies']:
+   if d not in all_deps:all_deps.append(d)
+ assert set(slices)=={0,0x80000002},set(map(hex,slices))
+ return {'fat':True,'cpusubtypes':['0x0','0x80000002'],'platform':'iOS','dependencies':all_deps,'code_directories':total_cds,'code_pages_verified':total_pages,'slices':{'0x0':slices[0],'0x80000002':slices[0x80000002]}}
 def archive(b):
  assert b[:8]==b'!<arch>\n';p=8;parts={}
  while p<len(b):
@@ -48,23 +66,26 @@ def archive(b):
   parts[name]=b[p+60:p+60+n];assert len(parts[name])==n;p+=60+n+n%2
  assert p==len(b) and parts['debian-binary']==b'2.0\n'
  return parts
-def untar(b):
- out={}
+def untar(b,with_modes=False):
+ out={};modes={}
  with tarfile.open(fileobj=io.BytesIO(b),mode='r:*') as t:
   for f in t:
    assert not f.issym() and not f.islnk()
    n=f.name.removeprefix('./');assert not n.startswith('/') and '..' not in Path(n).parts
-   if f.isfile():assert n not in out;out[n]=t.extractfile(f).read()
- return out
+   if f.isfile():assert n not in out;out[n]=t.extractfile(f).read();modes[n]=f.mode
+ return (out,modes) if with_modes else out
 def verify_deb(deb,arch):
  b=deb.read_bytes();parts=archive(b)
  assert set(parts)=={'debian-binary','control.tar.gz','data.tar.xz'}
- ctl=untar(parts['control.tar.gz'])
+ ctl,ctl_modes=untar(parts['control.tar.gz'],with_modes=True)
  raw=lzma.decompress(parts['data.tar.xz'],memlimit=16<<20);assert len(raw)<50_000_000
  data=untar(raw)
- assert set(ctl)=={'control','md5sums'}
+ assert set(ctl)=={'control','md5sums','postinst'},set(ctl)
+ assert (ctl_modes['postinst']&0o111)==0o111,oct(ctl_modes['postinst'])
+ postinst_text=ctl['postinst'].decode()
+ assert 'mediaserverd' in postinst_text and 'cameracaptured' in postinst_text and 'exit 0' in postinst_text
  info=dict(l.split(': ',1) for l in ctl['control'].decode().splitlines() if ': ' in l)
- assert info['Package']=='com.ning.liquidflashlight27' and info['Name']=='Flashlight 27' and info['Version']=='0.1.14'
+ assert info['Package']=='com.ning.liquidflashlight27' and info['Name']=='Flashlight 27' and info['Version']=='0.1.15'
  assert info['Architecture']=='iphoneos-'+arch and info['Author']==info['Maintainer']=='Ning'
  assert 'Conflicts' not in info, info
  md5={p:h for h,p in (l.split('  ',1) for l in ctl['md5sums'].decode().splitlines())};assert set(md5)==set(data)
@@ -87,7 +108,7 @@ def verify_deb(deb,arch):
   name=root+'Library/Application Support/LiquidFlashlight27.bundle/'+f['path'][len(prefix):]
   v=data[name];assert len(v)==f['bytes'] and hashlib.sha256(v).hexdigest()==f['sha256'],name;resources+=1
  assert resources==26
- return {'file':deb.name,'size':len(b),'sha256':hashlib.sha256(b).hexdigest(),'arch':arch,'dylibs':dylibs,'resources_verified':resources,'payload_files':len(data),'installed_or_executed':False}
+ return {'file':deb.name,'size':len(b),'sha256':hashlib.sha256(b).hexdigest(),'arch':arch,'dylibs':dylibs,'postinst_verified':True,'resources_verified':resources,'payload_files':len(data),'installed_or_executed':False}
 if __name__=='__main__':
  import argparse
  ap=argparse.ArgumentParser();ap.add_argument('deb',type=Path);ap.add_argument('--arch',required=True,choices=['arm64','arm64e']);a=ap.parse_args();print(json.dumps(verify_deb(a.deb,a.arch),indent=2))

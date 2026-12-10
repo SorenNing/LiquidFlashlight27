@@ -64,17 +64,27 @@ static HookFn tryHookLibrary(const char *path) {
 static HookFn findHookFunction(void) {
     void *sym = dlsym(RTLD_DEFAULT, "MSHookFunction");
     if (sym) return reinterpret_cast<HookFn>(sym);
+    const char *rel[] = {
+        "/usr/lib/libellekit.dylib",
+        "/usr/lib/libsubstrate.dylib",
+        "/usr/lib/libhooker.dylib",
+        "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
+    };
     Dl_info info = {};
     if (dladdr(reinterpret_cast<const void *>(&start), &info) && info.dli_fname) {
         char base[1024];
         snprintf(base, sizeof(base), "%s", info.dli_fname);
-        const char *rel[] = {
-            "/usr/lib/libellekit.dylib",
-            "/usr/lib/libsubstrate.dylib",
-            "/usr/lib/libhooker.dylib",
-            "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
-        };
-        for (int depth = 0; depth < 6; ++depth) {
+        char *firstSlash = strrchr(base, '/');
+        if (firstSlash && firstSlash != base) {
+            *firstSlash = '\0';
+            for (unsigned r = 0; r < sizeof(rel) / sizeof(rel[0]); ++r) {
+                char jbCand[1280];
+                snprintf(jbCand, sizeof(jbCand), "%s/.jbroot%s", base, rel[r]);
+                if (HookFn fn = tryHookLibrary(jbCand)) return fn;
+            }
+        }
+        snprintf(base, sizeof(base), "%s", info.dli_fname);
+        for (int depth = 0; depth < 8; ++depth) {
             char *slash = strrchr(base, '/');
             if (!slash || slash == base) break;
             *slash = '\0';
@@ -82,6 +92,16 @@ static HookFn findHookFunction(void) {
                 char candidate[1280];
                 snprintf(candidate, sizeof(candidate), "%s%s", base, rel[r]);
                 if (HookFn fn = tryHookLibrary(candidate)) return fn;
+            }
+        }
+    }
+    using JBRootFn = const char *(*)(const char *);
+    JBRootFn jbrootFn = reinterpret_cast<JBRootFn>(dlsym(RTLD_DEFAULT, "jbroot"));
+    if (jbrootFn) {
+        for (unsigned r = 0; r < sizeof(rel) / sizeof(rel[0]); ++r) {
+            const char *resolved = jbrootFn(rel[r]);
+            if (resolved && resolved[0]) {
+                if (HookFn fn = tryHookLibrary(resolved)) return fn;
             }
         }
     }

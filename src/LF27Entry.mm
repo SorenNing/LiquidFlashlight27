@@ -7,7 +7,7 @@
 static void LF27WriteEntryDiag(NSString *stage, NSString *dylibPath, NSString *bundlePath, NSString *error) {
     @try {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"version"] = @"0.1.14";
+        d[@"version"] = @"0.1.15";
         d[@"stage"] = stage ?: @"unknown";
         if (dylibPath) d[@"dylibPath"] = dylibPath;
         if (bundlePath) d[@"bundlePath"] = bundlePath;
@@ -18,6 +18,8 @@ static void LF27WriteEntryDiag(NSString *stage, NSString *dylibPath, NSString *b
     } @catch (...) {}
 }
 
+typedef const char *(*LF27JBRootFn)(const char *);
+
 static NSBundle *LF27TryBundlePath(NSString *candidate) {
     if (!candidate.length) return nil;
     NSBundle *bundle = [NSBundle bundleWithPath:candidate];
@@ -25,23 +27,60 @@ static NSBundle *LF27TryBundlePath(NSString *candidate) {
     return nil;
 }
 
+static NSString *LF27ResolveJBRoot(NSString *relPath, NSArray<NSString *> *searchBases) {
+    if (!relPath.length) return nil;
+    LF27JBRootFn fn = reinterpret_cast<LF27JBRootFn>(dlsym(RTLD_DEFAULT, "jbroot"));
+    if (!fn) {
+        NSMutableArray<NSString *> *libCandidates = [NSMutableArray array];
+        for (NSString *startPath in searchBases) {
+            NSString *dir = [startPath stringByDeletingLastPathComponent];
+            [libCandidates addObject:[dir stringByAppendingPathComponent:@".jbroot/usr/lib/libroothide.dylib"]];
+            for (int depth = 0; depth < 8 && dir.length > 1; ++depth) {
+                [libCandidates addObject:[dir stringByAppendingPathComponent:@"usr/lib/libroothide.dylib"]];
+                NSString *parent = [dir stringByDeletingLastPathComponent];
+                if ([parent isEqualToString:dir]) break;
+                dir = parent;
+            }
+        }
+        [libCandidates addObject:@"/usr/lib/libroothide.dylib"];
+        for (NSString *lib in libCandidates) {
+            void *h = dlopen(lib.UTF8String, RTLD_LAZY | RTLD_LOCAL);
+            if (!h) continue;
+            void *sym = dlsym(h, "jbroot");
+            if (sym) {
+                fn = reinterpret_cast<LF27JBRootFn>(sym);
+                break;
+            }
+            dlclose(h);
+        }
+    }
+    if (!fn) return nil;
+    const char *resolved = fn(relPath.UTF8String);
+    return (resolved && resolved[0]) ? [NSString stringWithUTF8String:resolved] : nil;
+}
+
 static NSBundle *LF27FindResources(NSString **outDylibPath) {
     Dl_info image = {};
-    if (!dladdr((const void *)&LF27FindResources, &image) || !image.dli_fname) return nil;
-    NSString *rawPath = [NSString stringWithUTF8String:image.dli_fname];
-    if (!rawPath.length) return nil;
+    NSString *rawPath = nil;
+    if (dladdr((const void *)&LF27FindResources, &image) && image.dli_fname) {
+        rawPath = [NSString stringWithUTF8String:image.dli_fname];
+    }
     if (outDylibPath) *outDylibPath = rawPath;
 
-    // Support both RootHide (<jbroot>/usr/lib/TweakInject/*.dylib) and
-    // Rootless/Rootful (<prefix>/Library/MobileSubstrate/DynamicLibraries/*.dylib).
-    NSString *resolvedPath = [rawPath stringByResolvingSymlinksInPath];
+    // Support RootHide (<jbroot>/usr/lib/TweakInject/*.dylib, .jbroot symlink, jbroot())
+    // and Rootless/Rootful (<prefix>/Library/MobileSubstrate/DynamicLibraries/*.dylib).
     NSMutableArray<NSString *> *bases = [NSMutableArray array];
-    [bases addObject:rawPath];
-    if (resolvedPath.length && ![resolvedPath isEqualToString:rawPath]) [bases addObject:resolvedPath];
+    if (rawPath.length) {
+        [bases addObject:rawPath];
+        NSString *resolvedPath = [rawPath stringByResolvingSymlinksInPath];
+        if (resolvedPath.length && ![resolvedPath isEqualToString:rawPath]) [bases addObject:resolvedPath];
+    }
 
     for (NSString *startPath in bases) {
         NSString *dir = [startPath stringByDeletingLastPathComponent];
-        for (int depth = 0; depth < 6 && dir.length > 1; ++depth) {
+        NSBundle *jbLink = LF27TryBundlePath([dir stringByAppendingPathComponent:@".jbroot/Library/Application Support/LiquidFlashlight27.bundle"]);
+        if (jbLink) return jbLink;
+        for (int depth = 0; depth < 8 && dir.length > 1; ++depth) {
             NSBundle *b = LF27TryBundlePath([dir stringByAppendingPathComponent:@"Library/Application Support/LiquidFlashlight27.bundle"]);
             if (b) return b;
             b = LF27TryBundlePath([dir stringByAppendingPathComponent:@"Application Support/LiquidFlashlight27.bundle"]);
@@ -50,6 +89,12 @@ static NSBundle *LF27FindResources(NSString **outDylibPath) {
             if ([parent isEqualToString:dir]) break;
             dir = parent;
         }
+    }
+
+    NSString *jbBundle = LF27ResolveJBRoot(@"/Library/Application Support/LiquidFlashlight27.bundle", bases);
+    if (jbBundle.length) {
+        NSBundle *b = LF27TryBundlePath(jbBundle);
+        if (b) return b;
     }
 
     for (NSString *fallback in @[
@@ -64,7 +109,9 @@ static NSBundle *LF27FindResources(NSString **outDylibPath) {
 
 __attribute__((constructor)) static void LF27Start(void) {
     @autoreleasepool {
-        if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+        NSString *bid = NSBundle.mainBundle.bundleIdentifier;
+        NSString *proc = NSProcessInfo.processInfo.processName;
+        if (![bid isEqualToString:@"com.apple.springboard"] && ![proc isEqualToString:@"SpringBoard"]) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *dylibPath = nil;
             NSBundle *bundle = LF27FindResources(&dylibPath);

@@ -21,8 +21,8 @@ assert v.signature_pages(page+sig,len(page),len(sig))['code_pages_verified']==1
 try:v.signature_pages(b'B'+page[1:]+sig,len(page),len(sig))
 except AssertionError:pass
 else:raise AssertionError('tampered code page accepted')
-def synthetic_macho(arch,deps):
- subtype=0x80000002 if arch=='arm64e' else 0
+def synthetic_thin_macho(slice_arch,deps):
+ subtype=0x80000002 if slice_arch=='arm64e' else 0
  cmds=bytearray(struct.pack('<6I',0x32,24,2,0x110000,0x110000,0))
  for d in deps:
   raw=d.encode()+b'\0';sz=(24+len(raw)+7)&~7
@@ -32,30 +32,41 @@ def synthetic_macho(arch,deps):
  code=header+bytes(cmds);assert len(code)<=4096;code+=b'\0'*(4096-len(code))
  c=bytearray(cd);c[hofs:]=hashlib.sha256(code).digest()
  return code+struct.pack('>5I',0xfade0cc0,20+len(c),1,0,20)+bytes(c)
-for arch,subtype in [('arm64',0),('arm64e',0x80000002)]:
- signed=synthetic_macho(arch,['/usr/lib/libSystem.B.dylib'])
- result=v.verify_macho(signed,arch)
- assert result['dependencies']==['/usr/lib/libSystem.B.dylib'] and result['platform']=='iOS'
- assert result['code_pages_verified']==1 and result['cpusubtype']==hex(subtype)
+def synthetic_fat_macho(deps):
+ s0=synthetic_thin_macho('arm64',deps);s1=synthetic_thin_macho('arm64e',deps)
+ off0=16384;off1=off0+((len(s0)+16383)&~16383)
+ hdr=struct.pack('>II',0xcafebabe,2)+struct.pack('>IIIII',0x100000c,0,off0,len(s0),14)+struct.pack('>IIIII',0x100000c,0x80000002,off1,len(s1),14)
+ out=bytearray(off1+len(s1));out[:len(hdr)]=hdr;out[off0:off0+len(s0)]=s0;out[off1:off1+len(s1)]=s1
+ return bytes(out)
+def synthetic_pkg_macho(arch,deps):
+ return synthetic_thin_macho('arm64e',deps) if arch=='arm64e' else synthetic_fat_macho(deps)
+res_e=v.verify_macho(synthetic_pkg_macho('arm64e',['/usr/lib/libSystem.B.dylib']),'arm64e')
+assert res_e['dependencies']==['/usr/lib/libSystem.B.dylib'] and res_e['platform']=='iOS' and res_e['code_pages_verified']==1 and res_e['cpusubtype']=='0x80000002'
+res_f=v.verify_macho(synthetic_pkg_macho('arm64',['/usr/lib/libSystem.B.dylib']),'arm64')
+assert res_f['fat'] is True and res_f['cpusubtypes']==['0x0','0x80000002'] and res_f['code_pages_verified']==2
+# Negative control: single-slice arm64 must be rejected for rootless arm64 package.
+try:v.verify_macho(synthetic_thin_macho('arm64',['/usr/lib/libSystem.B.dylib']),'arm64')
+except AssertionError:pass
+else:raise AssertionError('single-slice arm64 unexpectedly accepted for rootless package')
 # End-to-end production pack() + verify_deb() with real plists/resources and synthetic Mach-O fixtures.
 with tempfile.TemporaryDirectory(prefix='lf27-packtest-',dir='/tmp' if sys.platform.startswith('linux') else None) as td:
  td=Path(td)
  for arch in ('arm64','arm64e'):
   stage=td/('stage-'+arch);root=stage/('var/jb' if arch=='arm64' else '')
   dyn=root/'Library/MobileSubstrate/DynamicLibraries';dyn.mkdir(parents=True)
-  (dyn/'LiquidFlashlight27.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
-  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib']))
+  (dyn/'LiquidFlashlight27.dylib').write_bytes(synthetic_pkg_macho(arch,['/usr/lib/libSystem.B.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
+  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_pkg_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib']))
   for n in ('LiquidFlashlight27.plist','LiquidFlashlight27Media.plist'):shutil.copyfile(P/'packaging'/n,dyn/n)
   bundle=root/'Library/Application Support/LiquidFlashlight27.bundle';bundle.mkdir(parents=True)
   for f in sorted(bld.RESOURCE.rglob('*')):
    if not f.is_file():continue
    dst=bundle/f.relative_to(bld.RESOURCE);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dst)
-  (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.14'}))
+  (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'com.ning.liquidflashlight27.resources','CFBundleName':'LiquidFlashlight27','CFBundlePackageType':'BNDL','CFBundleVersion':'0.1.15'}))
   docs=root/'usr/share/doc'/bld.PKG;docs.mkdir(parents=True)
   for n in ('README.md','NOTICE.md','firmware-manifest.json'):shutil.copyfile(P/n,docs/n)
-  deb=td/(bld.PKG+'_0.1.14_iphoneos-'+arch+'.deb')
+  deb=td/(bld.PKG+'_0.1.15_iphoneos-'+arch+'.deb')
   rep=bld.pack(stage,deb,arch)
-  assert rep['resources_verified']==26 and rep['arch']==arch
+  assert rep['resources_verified']==26 and rep['arch']==arch and rep['postinst_verified'] is True
   if shutil.which('dpkg-deb'):
    subprocess.run(['dpkg-deb','-I',str(deb)],check=True,stdout=subprocess.DEVNULL)
    subprocess.run(['dpkg-deb','-c',str(deb)],check=True,stdout=subprocess.DEVNULL)
@@ -67,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='lf27-packtest-',dir='/tmp' if sys.platf
   else:raise AssertionError('OpenStep plist unexpectedly accepted')
   shutil.copyfile(P/'packaging/LiquidFlashlight27.plist',dyn/'LiquidFlashlight27.plist')
   # Negative control 2: Media dylib must reject Framework linkage.
-  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
+  (dyn/'LiquidFlashlight27Media.dylib').write_bytes(synthetic_pkg_macho(arch,['/usr/lib/libSystem.B.dylib','/usr/lib/libobjc.A.dylib','/System/Library/Frameworks/UIKit.framework/UIKit']))
   try:bld.pack(stage,td/('bad-media-'+arch+'.deb'),arch)
   except AssertionError:pass
   else:raise AssertionError('Media framework linkage unexpectedly accepted')

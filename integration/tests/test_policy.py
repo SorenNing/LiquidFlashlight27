@@ -210,7 +210,7 @@ def source_contracts():
     assert '0.92, 0.11' in anim
     assert '_lastWidthForGeom' in pkg and '_lastIntensityForDimmer' in pkg
     ctl = (ROOT / 'control').read_text()
-    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.14' in ctl
+    assert 'Name: Flashlight 27' in ctl and 'Version: 0.1.15' in ctl
 
     # 0.1.9+0.1.10+0.1.11+0.1.13 contracts: keep CABackdropLayer disabled / giant shouldRasterize off / opaque clipped host view /
     # collapsed panel.hidden / sensor-shadow query cache & drag fast-path / 80-120Hz active ProMotion floor / refresh echo guard /
@@ -266,12 +266,29 @@ def source_contracts():
     assert 'fmin(size.width, size.height) > 150.0' in body(source, 'static void LF27WillTransition(id self, SEL cmd, CGSize size, UIView *container, id coordinator)')
     assert 'fmin(b.size.width, b.size.height) > 150.0' in body(source, 'static double LF27ContainerDescCornerRadius(id self, SEL cmd)')
     assert 'SAUIElementViewController' in source and 'SAUILayoutSpecifyingElementViewController' in source
-    assert 'd[@"version"] = @"0.1.14";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
+    assert 'd[@"version"] = @"0.1.15";' in source and 'd[@"tapExpandHits"]' in source and 'd[@"landscapeLayoutHits"]' in source
     assert 'd[@"windowHitPasses"]' in source and 'd[@"containerHitPasses"]' in source and 'd[@"hitTestForces"]' in source
     assert 'd[@"sendEventBeganInside"]' in source and 'd[@"panReenables"]' in source and 'd[@"directTouchFallbacks"]' in source and 'd[@"crossWindowCaptures"]' in source
     assert 'LF27AppSendEvent' in source and 'handleDirectTouchPhase:' in source and 'ensureInteractionReady' in source and 'setHitTestsAsOpaque:' in source
     assert 'ensureInteractionReady' in panel and 'handleDirectTouchPhase:' in panel and 'didMoveToWindow' in panel
-    assert 'd[@"version"] = @"0.1.14";' in (ROOT / 'src/LF27Entry.mm').read_text()
+    assert 'd[@"version"] = @"0.1.15";' in (ROOT / 'src/LF27Entry.mm').read_text()
+
+    # 0.1.15 contracts: RootHide .jbroot/jbroot() path resolution + lazy AVFlashlight binding +
+    # user-action startup wakeup + connectedScenes fallback + postinst media restart + Fat rootless slices.
+    assert 'LF27ResolveJBRoot' in entry and '.jbroot/Library/Application Support/LiquidFlashlight27.bundle' in entry
+    assert '.jbroot' in source and 'jbroot' in source
+    media_src = (ROOT / 'backend/LF27Media.mm').read_text()
+    assert '.jbroot' in media_src and 'jbroot' in media_src
+    start_body = body(source, '- (void)start')
+    assert 'ivarObject(self.torch, "_flashlight")' not in start_body
+    assert 'ensureHardwareBound' in start_body and 'LF27InstallHooks' in start_body
+    read_body = body(source, '- (bool)readBrightness:(double *)value')
+    assert 'ensureHardwareBound' in read_body and 'pendingAsyncReadFollowup' in read_body
+    assert 'startFromUserAction' in body(source, 'static void LF27StockLevel(id self, SEL cmd, unsigned long long level)')
+    assert 'startFromUserAction' in body(source, 'static void LF27HardwareSetter(id self, SEL cmd, float level)')
+    assert 'connectedScenes' in body(source, 'static id LF27MainWindowScene(void)')
+    build_src = (ROOT / 'tools/build.py').read_text()
+    assert 'POSTINST' in build_src and 'mediaserverd' in build_src and 'cameracaptured' in build_src and 'lipo' in build_src
     tap_body = body(source, '- (void)tap:(UITapGestureRecognizer *)tap')
     assert '[self expandFromUserTap];' in tap_body and 'dismissExpanded' not in tap_body
     expand_tap_body = body(source, '- (void)expandFromUserTap')
